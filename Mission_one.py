@@ -17,7 +17,7 @@ robot.use_gyro(True)
 color_sensor = ColorSensor(Port.D)
 
 #mission one
-robot.settings(100)
+robot.settings(150)
 
 
 # ------- start line crossing detect
@@ -38,6 +38,7 @@ while True:
 
 # ------- end line crossing detect
 
+# May need to retune this for the shorter attachment
 robot.straight(400)
 wait(500)
 robot.straight(-75)
