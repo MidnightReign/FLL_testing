@@ -113,9 +113,9 @@ class RestartTests(unittest.TestCase):
         self.assertEqual(power.restore(card)["samples"], [])
 
     def test_position_continues_across_restarts(self):
-        off = power.off_seconds(15.0, 0.5, 0.5)
+        off = power.off_seconds(30.0, 0.5, 0.5)
         payload = power.pack(1, 0, 0, [])
-        for _ in range(40):
+        for _ in range(20):
             elapsed = power.unpack(payload)["elapsed_ms"]
             payload = power.pack(1, 0, power.next_elapsed_ms(elapsed, 0.5, off, 0.5), [])
         elapsed_s = power.unpack(payload)["elapsed_ms"] / 1000
@@ -123,7 +123,7 @@ class RestartTests(unittest.TestCase):
         def true_at(t):
             return SimPosition(clock=lambda: t).true_state(t)
 
-        self.assertEqual(true_at(elapsed_s), true_at(600.0))  # 40 x 15 s
+        self.assertEqual(true_at(elapsed_s), true_at(600.0))  # 20 x 30 s
         self.assertNotEqual(true_at(elapsed_s), true_at(0.0))
 
 

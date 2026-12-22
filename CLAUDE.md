@@ -32,10 +32,10 @@ The partial batch is kept on the Notecard as the `card.attn` payload (`device/po
 
 ## Running and debugging
 
-- **Serial console / REPL:** USB serial on **COM3** as of 2026-12-22 (Blues VID `30A4`; the number can change), 115200 baud. `print()` output and tracebacks appear here. Ctrl-C breaks into the REPL, and Ctrl-D soft-reboots and reruns `code.py`. Connect with PuTTY (installed), or with `python -m serial.tools.miniterm COM3 115200` if pyserial is installed.
+- **Serial console / REPL:** USB serial on **COM5** or **COM3** (Blues VID `30A4`; the number has changed between sessions, so check it), 115200 baud. `print()` output and tracebacks appear here. Ctrl-C breaks into the REPL, and Ctrl-D soft-reboots and reruns `code.py`. Connect with PuTTY (installed), or with `python -m serial.tools.miniterm COM5 115200` if pyserial is installed.
 - **Host tests:** the pure-logic modules (`stats`, `geo`, `batching`, `config`, `reporter`, `power`, `sensor_sim`, `position_sim`, `turbidity`) are unit-tested on the PC under CPython: `python -m unittest discover -s tests -v` from the repo root. Hardware-only modules (`board`, `notecard`, `digitalio`, and others) exist only on the device, so `code.py` is verified by deploying it and reading the serial console.
 - CircuitPython is a subset of CPython, and host tests will not catch the gaps. For example, `math.hypot` does not exist (use `math.sqrt(x*x + y*y)`). Many stdlib modules are missing (no `threading`, and `asyncio` exists only as the `asyncio` library from the bundle), and RAM is limited. Floats are single precision, so keep accumulators small. Prefer `.mpy` libraries and avoid large allocations.
-- To drive the REPL without pyserial, use .NET `System.IO.Ports.SerialPort` from PowerShell on COM3. A blank line must end any `for` block you type.
+- To drive the REPL without pyserial, use .NET `System.IO.Ports.SerialPort` from PowerShell on that port. A blank line must end any `for` block you type.
 
 ## Repository layout and workflow
 

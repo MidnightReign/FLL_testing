@@ -1,8 +1,8 @@
 """Runtime settings from settings.toml (via os.getenv), with defaults and validation."""
 
 DEFAULTS = {
-    "poll_interval_s": 15.0,
-    "samples_per_batch": 20,
+    "poll_interval_s": 30.0,
+    "samples_per_batch": 10,
     "hub_outbound_min": 5,
     "sensor_settle_ms": 500,
 }

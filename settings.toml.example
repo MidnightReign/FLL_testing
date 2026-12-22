@@ -4,13 +4,13 @@
 # Notehub product UID, from your Notehub project (required).
 NOTEHUB_PRODUCT_UID = "com.example.yourname:your-product"
 
-# Seconds between sensor polls. Default 15 (four a minute), minimum 0.1.
+# Seconds between sensor polls. Default 30 (twice a minute), minimum 0.1.
 # The Swan is only powered off between polls that are about 8 s or more apart.
-POLL_INTERVAL_S = 15
+POLL_INTERVAL_S = 30
 
-# Samples per batch; one summary Note is sent per batch. Default 20, minimum 2.
-# 20 samples at 15 s is one Note every 5 minutes.
-SAMPLES_PER_BATCH = 20
+# Samples per batch; one summary Note is sent per batch. Default 10, minimum 2.
+# 10 samples at 30 s is one Note every 5 minutes.
+SAMPLES_PER_BATCH = 10
 
 # Milliseconds the sensor is powered before it is read. Default 500.
 SENSOR_SETTLE_MS = 500

@@ -10,15 +10,15 @@ Keeps the energy used by the microcontroller, sensor and Notecard low between sa
 After each sample, the device SHALL ask the Notecard to remove the microcontroller's power until the next sample is due.
 
 #### Scenario: Normal cycle
-- **WHEN** a sample has been taken, the `FEATHER_EN` switch is at `N_ATTN` and the poll interval is 15 s
+- **WHEN** a sample has been taken, the `FEATHER_EN` switch is at `N_ATTN` and the poll interval is 30 s
 - **THEN** the Swan is unpowered until the Notecard restores power for the next sample
 
 ### Requirement: Collected data survives power-off
 The partial batch, the batch counter and the elapsed running time SHALL be preserved while the microcontroller is unpowered. If the saved state is missing or unreadable, the device SHALL log it, start an empty batch and keep running.
 
 #### Scenario: Batch spans many power cycles
-- **WHEN** 20 samples are taken, each in a separate power cycle
-- **THEN** one summary with `n` = 20 is produced from those samples, and `batch` is one higher than in the previous summary
+- **WHEN** 10 samples are taken, each in a separate power cycle
+- **THEN** one summary with `n` = 10 is produced from those samples, and `batch` is one higher than in the previous summary
 
 #### Scenario: Saved state is corrupt
 - **WHEN** the device wakes and the saved state cannot be decoded
@@ -29,7 +29,7 @@ If the microcontroller is still powered after asking to be switched off, or the 
 
 #### Scenario: Bench setup
 - **WHEN** the `FEATHER_EN` switch is at `ON`
-- **THEN** the device samples every interval, the serial console stays available and a summary is produced every 20 samples
+- **THEN** the device samples every interval, the serial console stays available and a summary is produced every 10 samples
 
 #### Scenario: Notecard does not accept the request
 - **WHEN** the sleep request returns an error

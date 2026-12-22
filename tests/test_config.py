@@ -12,8 +12,8 @@ class ConfigTests(unittest.TestCase):
     def test_defaults(self):
         c = config.load(env(NOTEHUB_PRODUCT_UID="com.x:y"))
         self.assertEqual(c["product_uid"], "com.x:y")
-        self.assertEqual(c["poll_interval_s"], 15.0)
-        self.assertEqual(c["samples_per_batch"], 20)
+        self.assertEqual(c["poll_interval_s"], 30.0)
+        self.assertEqual(c["samples_per_batch"], 10)
         self.assertEqual(c["hub_outbound_min"], 5)
         self.assertEqual(c["sensor_settle_ms"], 500)
         self.assertIsNone(c["wifi_ssid"])
@@ -43,8 +43,8 @@ class ConfigTests(unittest.TestCase):
     def test_invalid_values_fall_back(self):
         c = config.load(env(NOTEHUB_PRODUCT_UID="u", POLL_INTERVAL_S="abc",
                             SAMPLES_PER_BATCH="x", HUB_OUTBOUND_MIN="nan"))
-        self.assertEqual(c["poll_interval_s"], 15.0)
-        self.assertEqual(c["samples_per_batch"], 20)
+        self.assertEqual(c["poll_interval_s"], 30.0)
+        self.assertEqual(c["samples_per_batch"], 10)
         self.assertEqual(c["hub_outbound_min"], 5)
 
     def test_sensor_settle(self):

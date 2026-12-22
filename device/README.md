@@ -40,7 +40,7 @@ The STM32 ADC input must stay within 0 to 3.3 V. Power the sensor from 3.3 V, or
 
 ## Low-power operation
 
-Defaults: a sample every 15 s, one summary Note per 20 samples (5 minutes), synced
+Defaults: a sample every 30 s, one summary Note per 10 samples (5 minutes), synced
 as it is queued. The sensor is powered `SENSOR_SETTLE_MS` (500) before it is read.
 
 | `FEATHER_EN` switch | Between samples | USB drive and console |
@@ -63,7 +63,7 @@ Put the switch at `ON` to deploy or debug. On `ON` the console prints
 - `alarm`, `struct`, `binascii` import.
 - `alarm` light sleep with a `TimeAlarm` **does not return** (1 s and 10 s tried, USB connected). `time.sleep` works.
 - `card.attn` returned 400-byte and 1024-byte payloads unchanged, and deletes the payload once read.
-- With `FEATHER_EN` at `ON`: polls 15.0 s apart, a batch of 20, state restored after a restart.
+- With `FEATHER_EN` at `ON`: polls 15.0 s apart, a batch of 20 (at the earlier 15 s setting), state restored after a restart.
 
 ### Not yet measured
 

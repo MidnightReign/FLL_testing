@@ -7,7 +7,7 @@ The device SHALL request an immediate sync for each batch summary, so that with 
 
 #### Scenario: Default cadence
 - **WHEN** the device runs for 30 minutes with default settings and WiFi available
-- **THEN** Notehub receives 6 `sensor_stats.qo` events (allowing one either way), about five minutes apart, each with `n` = 20
+- **THEN** Notehub receives 6 `sensor_stats.qo` events (allowing one either way), about five minutes apart, each with `n` = 10
 
 #### Scenario: WiFi unavailable
 - **WHEN** a summary is queued while no WiFi network is reachable
