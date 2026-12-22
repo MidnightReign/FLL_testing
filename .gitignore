@@ -1,0 +1,6 @@
+# Real device settings hold the Notehub product UID and WiFi credentials
+settings.toml
+device/settings.toml
+# Third-party libraries are copied onto the device by hand
+device/lib/
+__pycache__/

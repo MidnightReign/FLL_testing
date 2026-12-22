@@ -1,0 +1,19 @@
+# Copy to D:\settings.toml (the CIRCUITPY drive) and fill in real values.
+# Never commit the real file.
+
+# Notehub product UID, from your Notehub project (required).
+NOTEHUB_PRODUCT_UID = "com.example.yourname:your-product"
+
+# Seconds between sensor polls. Default 1, minimum 0.1, may be fractional.
+POLL_INTERVAL_S = 1
+
+# Samples per batch; one summary Note is sent per batch. Default 10, minimum 2.
+SAMPLES_PER_BATCH = 10
+
+# Minutes between Notecard syncs to Notehub (periodic mode). Default 5.
+HUB_OUTBOUND_MIN = 5
+
+# Optional WiFi credentials. Leave out if already set on the Notecard
+# (card.wifi). Safe to delete after the first successful boot.
+WIFI_SSID = "your-network"
+WIFI_PASSWORD = "your-password"
