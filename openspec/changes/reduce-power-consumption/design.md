@@ -48,7 +48,7 @@ It ties each transmission to a completed batch. `HUB_OUTBOUND_MIN` (5) stays as 
 
 - [Swan USB drive and console vanish while asleep] → Set `FEATHER_EN` to `ON` to deploy or debug; document it first in `CLAUDE.md` and `device/README.md`.
 - [The sensor may not be fed from the switched 3V3 rail] → Check the wiring. If it is on another supply, it stays on; record that and handle switching in a later change.
-- [The turbidity sensor may need a long warm-up, which costs awake time] → Measure settling and set `SENSOR_SETTLE_MS` to the measured value (starting default 500, unmeasured).
+- [0.5 s may not be enough for the turbidity sensor to settle] → The user chose 500 ms as sufficient for now; it has not been measured. Compare readings on hardware and raise `SENSOR_SETTLE_MS` if they differ from the always-powered value.
 - [A boot every 15 s may use much of the saving] → Measure current before and after. If awake time dominates, a longer interval or deep sleep can be reconsidered.
 - [The payload may have a size limit we have not confirmed] → Verify a 400-byte payload round trip on hardware before building on it.
 - [`binascii` or `alarm` may behave differently from the documentation] → Check both in the REPL first.

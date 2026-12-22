@@ -27,7 +27,7 @@
 
 - [ ] 5.1 Run `python -m unittest discover -s tests -v` and confirm that every test passes.
 - [ ] 5.2 Deploy and update `D:\settings.toml` (`POLL_INTERVAL_S = 15`, `SAMPLES_PER_BATCH = 20`, `HUB_OUTBOUND_MIN = 5`). Verify that the console shows these values taking effect.
-- [ ] 5.3 Set `FEATHER_EN` to `N_ATTN`, run on battery and measure boot overhead and sensor settling; set the constant and `SENSOR_SETTLE_MS` from them. Verify polls are 15 s apart within 2 s and readings are stable.
+- [ ] 5.3 Set `FEATHER_EN` to `N_ATTN`, run on battery, measure boot overhead and set the constant from it. Keep `SENSOR_SETTLE_MS` at 500. Verify polls are 15 s apart within 2 s and that readings after 0.5 s of on-time match the always-powered reading in the same water; if not, raise the value and record it in `device/README.md`.
 - [ ] 5.4 Run 30 minutes on battery. Verify in Notehub about 6 events, five minutes apart, each with `n` = 20, increasing `batch` and a continuing position track.
 - [ ] 5.5 Measure average current the same way as in 1.1. Verify that it is lower and record both figures in `device/README.md`.
 

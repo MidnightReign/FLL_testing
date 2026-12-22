@@ -12,7 +12,7 @@ The Swan runs continuously, waiting in `time.sleep` between polls, and keeps the
 - When power is not cut (bench setup, or the switch left at `ON`), the same code falls back to the microcontroller's light sleep and keeps running.
 - Put the Notecard in its low-power configuration: periodic sync, rare inbound checks, accelerometer and GPS off.
 - Configure the Notecard once per cold start or settings change, not on every wake.
-- Wait for the sensor to settle after power-up before reading it.
+- Give the sensor 0.5 s of on-time after power-up before reading it.
 - **BREAKING (hardware):** the Notecarrier F `FEATHER_EN` DIP switch moves from `ON` to `N_ATTN`. In that position the Swan's USB drive and serial console disappear while it sleeps. Move the switch back to `ON` to develop or deploy.
 - **BREAKING (configuration):** default `POLL_INTERVAL_S` becomes 15 and `SAMPLES_PER_BATCH` becomes 20. The `D:\settings.toml` now on the board overrides the defaults (2 s, 10 samples, 1 min) and must be updated.
 

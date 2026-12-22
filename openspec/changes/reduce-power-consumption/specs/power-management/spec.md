@@ -54,8 +54,12 @@ The device SHALL apply its Notecard configuration on a cold start and after the 
 - **THEN** the configuration is applied again
 
 ### Requirement: The sensor settles before it is read
-After power-up the device SHALL wait the configured settle time (`SENSOR_SETTLE_MS`) before reading the sensor.
+After power-up the device SHALL wait the settle time before reading the sensor. The time is set by `SENSOR_SETTLE_MS` and SHALL default to 500 ms.
 
 #### Scenario: Read after wake
-- **WHEN** the device wakes with `SENSOR_SETTLE_MS` set to 500
+- **WHEN** the device wakes and `SENSOR_SETTLE_MS` is not set
 - **THEN** the sensor is read no sooner than 500 ms after the program starts
+
+#### Scenario: Configured settle time
+- **WHEN** `SENSOR_SETTLE_MS` is set to `1000`
+- **THEN** the sensor is read no sooner than 1 s after the program starts
