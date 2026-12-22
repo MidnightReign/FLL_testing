@@ -37,3 +37,38 @@ The output voltage falls as turbidity rises.
 The STM32 ADC input must stay within 0 to 3.3 V. Power the sensor from 3.3 V, or put a divider on its output if it is powered from 5 V. Measure the output with a multimeter in clear water before trusting the readings.
 
 - **Measured:** _not yet recorded_. On 2026-11-26 the board read about 63,500 counts (about 3.2 V) on A2, which is near the top of the ADC range. Check the supply and output before relying on NTU values.
+
+## Low-power operation
+
+Defaults: a sample every 15 s, one summary Note per 20 samples (5 minutes), synced
+as it is queued. The sensor is powered `SENSOR_SETTLE_MS` (500) before it is read.
+
+| `FEATHER_EN` switch | Between samples | USB drive and console |
+|---|---|---|
+| `ON` | Swan stays powered, `time.sleep` | available |
+| `N_ATTN` | Notecard cuts Swan power | gone while asleep |
+
+Put the switch at `ON` to deploy or debug. On `ON` the console prints
+`power: not cut, staying awake` each cycle. To stop ATTN switching entirely, send
+`{"req":"card.attn","off":true}` to the Notecard.
+
+- `WAKE_OVERHEAD_S` in `power.py` (2.0 s) is an estimate until measured on battery.
+- The Notecard keeps at most 100 unsent Notes per file (about 8 hours at one per
+  5 minutes). After that `note.add` fails and new summaries are lost until it syncs.
+- While its WiFi network is unreachable the Notecard keeps trying to join, so
+  measure power with the network available.
+
+### Board checks (2026-12-22, CircuitPython 10.3.2, Notecard 11.4.1)
+
+- `alarm`, `struct`, `binascii` import.
+- `alarm` light sleep with a `TimeAlarm` **does not return** (1 s and 10 s tried, USB connected). `time.sleep` works.
+- `card.attn` returned 400-byte and 1024-byte payloads unchanged, and deletes the payload once read.
+- With `FEATHER_EN` at `ON`: polls 15.0 s apart, a batch of 20, state restored after a restart.
+
+### Not yet measured
+
+- Average current, before and after (battery, meter in series, no USB).
+  To run the old always-on firmware for the baseline, deploy `device/` from commit
+  `e6cb953` and set `POLL_INTERVAL_S = 2`, `SAMPLES_PER_BATCH = 10`, `HUB_OUTBOUND_MIN = 1`.
+- Turbidity sensor supply wiring, and whether it drops when the Feather is disabled.
+

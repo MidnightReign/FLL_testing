@@ -27,7 +27,7 @@
 *Alternatives:* `alarm` light sleep alone is simple but barely saves power. `alarm` deep sleep needs no switch change, but the Swan's regulator and everything on 3V3 (including the sensor) stay powered, and state would depend on `alarm.sleep_memory`, not verified on this port. Cutting power turns off the Swan and, assuming it is fed from 3V3, the sensor too. It is Blues' documented low-power pattern.
 
 ### One program: request power-off, then fall back
-Each cycle: restore state → settle → sample → (summarize and send if the batch is full) → send `card.attn` sleep with the state as payload → wait a few seconds. If power is cut, nothing after the request runs. If the program is still alive, it light-sleeps (`alarm.light_sleep_until_alarms` with a `TimeAlarm`) for the rest of the interval and loops with the state still in RAM. When the time left is too short to be worth a power cycle (under about 5 s), skip the request and light-sleep.
+Each cycle: restore state → settle → sample → (summarize and send if the batch is full) → send `card.attn` sleep with the state as payload → wait a few seconds. If power is cut, nothing after the request runs. If the program is still alive, it sleeps with `time.sleep` for the rest of the interval and loops with the state still in RAM. When the time left is too short to be worth a power cycle (under about 5 s), skip the request and just sleep. `alarm` light sleep was planned, but on the board it never returned (tried 2026-12-22); it only idles the CPU, as `time.sleep` does.
 *Alternative:* a settings flag selecting the mode. It could disagree with the physical switch.
 
 ### State in the `card.attn` payload
@@ -51,7 +51,7 @@ It ties each transmission to a completed batch. `HUB_OUTBOUND_MIN` (5) stays as 
 - [0.5 s may not be enough for the turbidity sensor to settle] → The user chose 500 ms as sufficient for now; it has not been measured. Compare readings on hardware and raise `SENSOR_SETTLE_MS` if they differ from the always-powered value.
 - [A boot every 15 s may use much of the saving] → Measure current before and after. If awake time dominates, a longer interval or deep sleep can be reconsidered.
 - [The payload may have a size limit we have not confirmed] → Verify a 400-byte payload round trip on hardware before building on it.
-- [`binascii` or `alarm` may behave differently from the documentation] → Check both in the REPL first.
+- [The Notecard queue holds 100 Notes per file] → About 8 hours without WiFi; later summaries are lost. Accepted for now.
 - [Losing Notecard or battery power loses the partial batch] → Accepted: at most five minutes of data.
 - [Sample timing drifts with boot variation] → The requirement allows 2 s; adjust the boot overhead constant.
 
