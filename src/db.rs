@@ -51,8 +51,30 @@ CREATE TABLE bathy_tiles(
 );
 ";
 
+/// What the field devices report besides the numbers: rating limits, make and model, a friendly
+/// name and supply voltage. Also renames the device's `water_turbidity` to `turbidity`.
+const M4: &str = "
+ALTER TABLE observations ADD COLUMN depth_unknown INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sensors ADD COLUMN depth_unknown INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sensors ADD COLUMN make TEXT;
+ALTER TABLE sensors ADD COLUMN model TEXT;
+ALTER TABLE sensors ADD COLUMN good_lo REAL;
+ALTER TABLE sensors ADD COLUMN good_hi REAL;
+ALTER TABLE sensors ADD COLUMN marginal_lo REAL;
+ALTER TABLE sensors ADD COLUMN marginal_hi REAL;
+CREATE TABLE devices(
+    device_id TEXT PRIMARY KEY,
+    name TEXT, voltage REAL, elev_m REAL,
+    position_estimated INTEGER NOT NULL DEFAULT 0,
+    last_seen INTEGER NOT NULL
+);
+UPDATE OR IGNORE observations SET sensor_type = substr(sensor_type, 7) WHERE sensor_type GLOB 'water_turbidity*';
+UPDATE OR IGNORE sensors SET sensor_type = substr(sensor_type, 7) WHERE sensor_type GLOB 'water_turbidity*';
+DELETE FROM sensors WHERE sensor_type GLOB 'water_turbidity*';
+";
+
 /// Ordered schema migrations; `PRAGMA user_version` records how many have been applied.
-pub const MIGRATIONS: &[&str] = &[M1, M2, M3];
+pub const MIGRATIONS: &[&str] = &[M1, M2, M3, M4];
 
 const READERS: usize = 4;
 
@@ -87,6 +109,24 @@ pub struct NewObservation {
     pub n: Option<i64>,
     pub bottom_depth: Option<f64>,
     pub raw: String,
+    pub meta: ObsMeta,
+}
+
+/// Optional facts about the sensor and its box that arrive with a reading.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ObsMeta {
+    /// No depth was reported; `depth` is stored as 0.
+    pub depth_unknown: bool,
+    /// The position is Notehub's tower / WiFi estimate, not the device's own.
+    pub position_estimated: bool,
+    pub make: Option<String>,
+    pub model: Option<String>,
+    /// Rating limits `[lowest, highest]`, in the same unit as `mean`.
+    pub good: Option<[f64; 2]>,
+    pub marginal: Option<[f64; 2]>,
+    pub name: Option<String>,
+    pub voltage: Option<f64>,
+    pub elev_m: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,6 +148,8 @@ pub struct Observation {
     pub stddev: Option<f64>,
     pub n: Option<i64>,
     pub bottom_depth: Option<f64>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub depth_unknown: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -121,6 +163,16 @@ pub struct Sensor {
     pub stddev: Option<f64>,
     pub n: Option<i64>,
     pub last_seen: i64,
+    pub depth_unknown: bool,
+    pub make: Option<String>,
+    pub model: Option<String>,
+    pub good: Option<[f64; 2]>,
+    pub marginal: Option<[f64; 2]>,
+    /// The device-wide facts below are shared by every sensor on the same Notecard.
+    pub name: Option<String>,
+    pub voltage: Option<f64>,
+    pub elev_m: Option<f64>,
+    pub position_estimated: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -215,7 +267,15 @@ impl ObsFilter {
     }
 }
 
-const OBS_COLS: &str = "id, device_id, sensor_type, ts, lat, lon, depth, mean, stddev, n, bottom_depth";
+const OBS_COLS: &str =
+    "id, device_id, sensor_type, ts, lat, lon, depth, mean, stddev, n, bottom_depth, depth_unknown";
+
+fn pair(r: &Row, i: usize) -> rusqlite::Result<Option<[f64; 2]>> {
+    Ok(match (r.get::<_, Option<f64>>(i)?, r.get::<_, Option<f64>>(i + 1)?) {
+        (Some(lo), Some(hi)) => Some([lo, hi]),
+        _ => None,
+    })
+}
 
 fn row_obs(r: &Row) -> rusqlite::Result<Observation> {
     Ok(Observation {
@@ -230,6 +290,7 @@ fn row_obs(r: &Row) -> rusqlite::Result<Observation> {
         stddev: r.get(8)?,
         n: r.get(9)?,
         bottom_depth: r.get(10)?,
+        depth_unknown: r.get(11)?,
     })
 }
 
@@ -299,11 +360,11 @@ impl Db {
     fn insert_one(tx: &rusqlite::Transaction, o: &NewObservation) -> Result<bool> {
         let changed = tx.execute(
             "INSERT OR IGNORE INTO observations
-             (device_id, sensor_type, ts, lat, lon, depth, mean, stddev, n, bottom_depth, raw)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+             (device_id, sensor_type, ts, lat, lon, depth, mean, stddev, n, bottom_depth, raw, depth_unknown)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
             params![
                 o.device_id, o.sensor_type, o.ts, o.lat, o.lon, o.depth, o.mean, o.stddev, o.n,
-                o.bottom_depth, o.raw
+                o.bottom_depth, o.raw, o.meta.depth_unknown
             ],
         )?;
         if changed == 0 {
@@ -311,13 +372,36 @@ impl Db {
         }
         // Only a reading at least as new as the current one moves the sensor (out-of-order safe).
         tx.execute(
-            "INSERT INTO sensors (device_id, sensor_type, lat, lon, depth, mean, stddev, n, last_seen)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+            "INSERT INTO sensors (device_id, sensor_type, lat, lon, depth, mean, stddev, n, last_seen,
+                depth_unknown, make, model, good_lo, good_hi, marginal_lo, marginal_hi)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)
              ON CONFLICT(device_id, sensor_type) DO UPDATE SET
                 lat=excluded.lat, lon=excluded.lon, depth=excluded.depth, mean=excluded.mean,
-                stddev=excluded.stddev, n=excluded.n, last_seen=excluded.last_seen
+                stddev=excluded.stddev, n=excluded.n, last_seen=excluded.last_seen,
+                depth_unknown=excluded.depth_unknown, make=excluded.make, model=excluded.model,
+                good_lo=excluded.good_lo, good_hi=excluded.good_hi,
+                marginal_lo=excluded.marginal_lo, marginal_hi=excluded.marginal_hi
              WHERE excluded.last_seen >= sensors.last_seen",
-            params![o.device_id, o.sensor_type, o.lat, o.lon, o.depth, o.mean, o.stddev, o.n, o.ts],
+            params![
+                o.device_id, o.sensor_type, o.lat, o.lon, o.depth, o.mean, o.stddev, o.n, o.ts,
+                o.meta.depth_unknown, o.meta.make, o.meta.model,
+                o.meta.good.map(|r| r[0]), o.meta.good.map(|r| r[1]),
+                o.meta.marginal.map(|r| r[0]), o.meta.marginal.map(|r| r[1]),
+            ],
+        )?;
+        // A reading without a name or voltage keeps the ones already known.
+        tx.execute(
+            "INSERT INTO devices (device_id, name, voltage, elev_m, position_estimated, last_seen)
+             VALUES (?1,?2,?3,?4,?5,?6)
+             ON CONFLICT(device_id) DO UPDATE SET
+                name=COALESCE(excluded.name, devices.name),
+                voltage=COALESCE(excluded.voltage, devices.voltage),
+                elev_m=COALESCE(excluded.elev_m, devices.elev_m),
+                position_estimated=excluded.position_estimated, last_seen=excluded.last_seen
+             WHERE excluded.last_seen >= devices.last_seen",
+            params![
+                o.device_id, o.meta.name, o.meta.voltage, o.meta.elev_m, o.meta.position_estimated, o.ts
+            ],
         )?;
         Ok(true)
     }
@@ -325,8 +409,13 @@ impl Db {
     pub fn list_sensors(&self, sensor_type: Option<&str>, bbox: Option<[f64; 4]>) -> Result<Vec<Sensor>> {
         self.read(|conn| {
             let mut sql = String::from(
-                "SELECT device_id, sensor_type, lat, lon, depth, mean, stddev, n, last_seen
-                 FROM sensors WHERE 1=1",
+                "SELECT device_id, sensor_type, lat, lon, depth, mean, stddev, n, s.last_seen,
+                        depth_unknown, make, model, good_lo, good_hi, marginal_lo, marginal_hi,
+                        name, voltage, elev_m, COALESCE(position_estimated, 0)
+                 FROM sensors s LEFT JOIN
+                      (SELECT device_id AS d, name, voltage, elev_m, position_estimated FROM devices)
+                      ON d = s.device_id
+                 WHERE 1=1",
             );
             let mut p: Vec<Value> = vec![];
             if let Some(t) = sensor_type {
@@ -350,6 +439,15 @@ impl Db {
                     stddev: r.get(6)?,
                     n: r.get(7)?,
                     last_seen: r.get(8)?,
+                    depth_unknown: r.get(9)?,
+                    make: r.get(10)?,
+                    model: r.get(11)?,
+                    good: pair(r, 12)?,
+                    marginal: pair(r, 14)?,
+                    name: r.get(16)?,
+                    voltage: r.get(17)?,
+                    elev_m: r.get(18)?,
+                    position_estimated: r.get(19)?,
                 })
             })?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -530,6 +628,7 @@ pub(crate) mod testutil {
             n: Some(10),
             bottom_depth: None,
             raw: "{}".into(),
+            meta: ObsMeta::default(),
         }
     }
 }
@@ -570,6 +669,26 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].mean, 4.5);
         assert_eq!(rows[0].bottom_depth, None); // column added by migration 2
+    }
+
+    #[test]
+    fn older_water_turbidity_rows_are_renamed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.db");
+        {
+            let mut c = Connection::open(&path).unwrap();
+            migrate(&mut c, &MIGRATIONS[..3]).unwrap();
+            c.execute_batch(
+                "INSERT INTO observations (device_id,sensor_type,ts,lat,lon,depth,mean)
+                 VALUES ('d','water_turbidity_ntu',100,1,2,3,4.5);
+                 INSERT INTO sensors (device_id,sensor_type,lat,lon,depth,mean,last_seen)
+                 VALUES ('d','water_turbidity_ntu',1,2,3,4.5,100);",
+            )
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.observations(&ObsFilter::default(), None, 10).unwrap()[0].sensor_type, "turbidity_ntu");
+        assert_eq!(db.list_sensors(None, None).unwrap()[0].sensor_type, "turbidity_ntu");
     }
 
     #[test]

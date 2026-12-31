@@ -3,6 +3,8 @@ import { getSensors } from './api.js';
 import { scaleFor, typeOrder, formatTime } from './catalog.js';
 import { loadSettings, resolveScale } from './colorscale.js';
 import { openColorPanel } from './colorpanel.js';
+import { limitsOf } from './rating.js';
+import { createPackageView } from './package.js';
 import { createSelection } from './selection.js';
 import { createMapView } from './map.js';
 import { createSectionView } from './section.js';
@@ -23,16 +25,26 @@ const state = {
   tab: 'map',
   scale: scaleFor(''),
   sensors: [], // latest /sensors response (all types)
+  packageId: null, // the Notecard shown in the sensor package view
 };
 
 let playing = false;
 let timer = null;
 let views = null;
 
+const sensorOf = (device, type = state.type) => state.sensors.find((s) => s.device_id === device && s.sensor_type === type);
+/** Limits for a measurement as a whole: the first sensor that sent its own, else the default. */
+const typeLimits = (type) => limitsOf(type, state.sensors.find((s) => s.sensor_type === type && s.good && s.marginal));
+
 const ctx = {
   state,
   selection: createSelection(),
   typeLabel: (t) => scaleFor(t).label,
+  sensorOf,
+  /** The friendly name the device sent, else its Notecard ID. */
+  nameOf: (device) => state.sensors.find((s) => s.device_id === device && s.name)?.name || device,
+  limitsFor: (device, type = state.type) => limitsOf(type, sensorOf(device, type)),
+  openPackage: (device) => { state.packageId = device; setTab('package'); },
   filters() {
     const w = WINDOWS[state.windowKey];
     return {
@@ -55,18 +67,22 @@ const ctx = {
   openSensorList: () => views.map.openList(),
   bufferChanged: () => views.map.redrawTransect(),
   /** Scale for the current measurement from the user's color settings. */
-  scaleFor: (displayed, windowValues) =>
-    resolveScale(state.type, loadSettings(state.type), displayed, { playing, windowValues }),
+  scaleFor: (displayed, windowValues) => {
+    const scale = resolveScale(state.type, loadSettings(state.type), displayed, { playing, windowValues });
+    const limits = typeLimits(state.type);
+    return limits ? { ...scale, rated: true, limits } : scale;
+  },
   colorsChanged: () => active().render?.(),
   openColors: () => openColorPanel(ctx),
 };
 
-const TABS = ['map', 'section', 'analysis'];
+const TABS = ['map', 'package', 'section', 'analysis'];
 const active = () => views[state.tab];
 
 function setTab(tab) {
   if (state.tab !== tab) active().deactivate();
   state.tab = tab;
+  document.body.dataset.tab = tab; // the package view hides filters it does not use
   for (const t of TABS) {
     $('tab-' + t).setAttribute('aria-selected', String(tab === t));
     $('view-' + t).hidden = tab !== t;
@@ -171,8 +187,10 @@ $('help-btn').addEventListener('click', () => $('help').showModal());
 $('tab-map').addEventListener('click', () => setTab('map'));
 $('tab-section').addEventListener('click', () => setTab('section'));
 $('tab-analysis').addEventListener('click', () => setTab('analysis'));
+$('tab-package').addEventListener('click', () => setTab('package'));
 
-views = { map: createMapView(ctx), section: createSectionView(ctx), analysis: createAnalysisView(ctx) };
+document.body.dataset.tab = state.tab;
+views = { map: createMapView(ctx), section: createSectionView(ctx), analysis: createAnalysisView(ctx), package: createPackageView(ctx) };
 
 // Keep a live view fresh: only when nobody is scrubbing or playing.
 setInterval(async () => {

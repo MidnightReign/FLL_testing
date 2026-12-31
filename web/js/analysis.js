@@ -7,7 +7,9 @@ import {
   profilerDevices, alignSeries, latestPerDepth,
   sortRows, typesForDevices, seriesStyle,
 } from './analysismath.js';
-import { $, h, cssVar } from './ui.js';
+import { $, h, cssVar, ratingDots } from './ui.js';
+import { gapFor, breakAtGaps } from './gaps.js';
+import { rate, RATINGS } from './rating.js';
 
 const uPlot = window.uPlot;
 const MAX_EXPORT_ROWS = 200000;
@@ -171,7 +173,12 @@ export function createAnalysisView(ctx) {
     const { bucket, points } = seriesData;
     $('a-avg-label').textContent = BUCKET_LABEL[bucket] + (bucketChoice === 'auto' && bucket !== 'raw' ? ' (chosen because there are many readings)' : '');
     for (const b of document.querySelectorAll('#a-bucket button')) b.setAttribute('aria-pressed', String(b.dataset.b === bucketChoice));
-    const data = alignSeries(points, series.map((s) => s.key));
+    // break each line where a sensor has no readings (averaged charts: any empty bucket)
+    const broken = series.flatMap((s) => {
+      const mine = points.filter((p) => p.key === s.key).sort((a, b) => a.x - b.x);
+      return breakAtGaps(mine, bucket === 'raw' ? gapFor(mine.map((p) => p.x)) : 1.5 * BUCKET_SECONDS[bucket]);
+    });
+    const data = alignSeries(broken, series.map((s) => s.key));
     if (data[0].length < 1) { el.textContent = 'No readings in this range.'; return; }
     const sc = scaleFor(state.type);
     const text = cssVar('--muted') || '#666';
@@ -190,16 +197,19 @@ export function createAnalysisView(ctx) {
         {},
         ...series.map((s, i) => {
           const st = seriesStyle(i);
-          return { label: s.label, stroke: st.color, dash: st.dash, width: 2, spanGaps: true, points: { show: data[0].length < 80 } };
+          return { label: seriesName(s), stroke: st.color, dash: st.dash, width: 2, points: { show: false } };
         }),
       ],
+      plugins: [ratingDots(series.map((s) => ctx.limitsFor(s.device)), points.length < 300 ? 3.5 : 2)],
     }, data, el);
   }
+
+  const seriesName = (s) => ctx.nameOf(s.device) + s.label.slice(s.device.length);
 
   function renderTable() {
     const sc = scaleFor(state.type);
     const cols = [
-      ['device_id', 'Sensor', (r) => r.device_id],
+      ['device_id', 'Sensor', (r) => ctx.nameOf(r.device_id)],
       ['depth', 'Depth (m)', (r) => r.depth_label],
       ['readings', 'Readings', (r) => r.readings.toLocaleString()],
       ['min', 'Lowest', (r) => formatValue(r.min, sc)],
@@ -237,11 +247,20 @@ export function createAnalysisView(ctx) {
     const sc = scaleFor(state.type);
     const asOf = state.asOf ?? Infinity;
     const byDev = latestPerDepth(profileRows, asOf, levels);
+    const t = state.asOf ?? Date.now() / 1000;
+    const silent = [];
+    for (const d of profs) {
+      const gap = gapFor(profileRows.filter((r) => r.device_id === d).map((r) => r.ts));
+      const now = (byDev.get(d) || []).filter((p) => t - p.ts <= gap);
+      byDev.set(d, now);
+      if (!now.length) silent.push(ctx.nameOf(d));
+    }
     cap.textContent = `${state.asOf == null ? 'Latest readings' : 'Readings as of ' + formatTime(state.asOf)} at each depth. Bars show ±1 standard deviation.`
-      + (profileCapped ? ' (Very many readings: some recent ones may be missing.)' : '');
+      + (profileCapped ? ' (Very many readings: some recent ones may be missing.)' : '')
+      + (silent.length ? ` No reading at this time: ${silent.join(', ')}.` : '');
     const lines = profs.map((d) => [d, byDev.get(d) || []]).filter(([, v]) => v.length);
     if (!lines.length) {
-      el.replaceChildren(h('p', { class: 'muted' }, 'No profile readings this early. Move the time slider forward.'));
+      el.replaceChildren(h('p', { class: 'muted' }, 'No profile readings at this time. Move the time slider to when the sensors were reporting.'));
       return;
     }
     const all = lines.flatMap(([, v]) => v);
@@ -279,11 +298,12 @@ export function createAnalysisView(ctx) {
       }));
       for (const p of pts) {
         if (p.stddev) g.append(svg('line', { x1: X(p.mean - p.stddev), x2: X(p.mean + p.stddev), y1: Y(p.depth), y2: Y(p.depth), stroke: st.color, 'stroke-width': 1.5, opacity: 0.7 }));
-        g.append(svg('circle', { cx: X(p.mean), cy: Y(p.depth), r: 4, fill: st.color, stroke: textC, 'stroke-width': 0.5 },
-          svg('title', {}, `${dev}, ${formatValue(p.depth, null)} m: ${formatValue(p.mean, sc)}${p.stddev ? ` ± ${formatValue(p.stddev, null)}` : ''} (${formatTime(p.ts)})`)));
+        const rating = rate(p.mean, ctx.limitsFor(dev));
+        g.append(svg('circle', { cx: X(p.mean), cy: Y(p.depth), r: 5, fill: rating === null ? st.color : RATINGS[rating].color, stroke: textC, 'stroke-width': 0.5 },
+          svg('title', {}, `${ctx.nameOf(dev)}, ${formatValue(p.depth, null)} m: ${formatValue(p.mean, sc)}${p.stddev ? ` ± ${formatValue(p.stddev, null)}` : ''}${rating === null ? '' : ` ${RATINGS[rating].label}`} (${formatTime(p.ts)})`)));
       }
       const lastP = pts[pts.length - 1];
-      g.append(svg('text', { x: Math.min(X(lastP.mean) + 6, W - m.r - 4), y: Y(lastP.depth) + 14, fill: textC, 'font-size': 11, 'text-anchor': X(lastP.mean) > W * 0.7 ? 'end' : 'start' }, dev));
+      g.append(svg('text', { x: Math.min(X(lastP.mean) + 6, W - m.r - 4), y: Y(lastP.depth) + 14, fill: textC, 'font-size': 11, 'text-anchor': X(lastP.mean) > W * 0.7 ? 'end' : 'start' }, ctx.nameOf(dev)));
       kids.push(g);
     });
     el.replaceChildren(svg('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Depth profile of ${sc.label} for ${lines.length} sensor(s)` }, ...kids));

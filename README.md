@@ -1,8 +1,13 @@
 # WaterWatch
 
 One executable that receives water-sensor readings from Blues Notehub, stores them in a built-in
-database, and serves an interactive web client: a 2D map of sensors and a 3D cross-section of the water
-column. Built for citizen-science use on a local server reached over Tailscale.
+database, and serves an interactive web client: a 2D map of sensors, a view of each sensor package
+(everything on one Notecard), a 3D cross-section of the water column and data analysis. It works on
+phones. Built for citizen-science use on a local server reached over Tailscale.
+
+Readings with a water rating are colored GOOD / MARGINAL / BAD using the limits the device sends
+(turbidity defaults to 0–10 and 0–50 NTU). A sensor whose last report is older than 2.5 times its usual
+interval (at least 15 minutes) shows **no reading**; old values are not carried forward.
 
 ## Run
 

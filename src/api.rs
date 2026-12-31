@@ -211,7 +211,7 @@ pub fn observations_csv(rows: &[crate::db::Observation], unit: &str) -> String {
             iso_utc(o.ts),
             o.lat,
             o.lon,
-            o.depth,
+            if o.depth_unknown { String::new() } else { o.depth.to_string() },
             o.mean,
             opt(o.stddev),
             o.n.map(|n| n.to_string()).unwrap_or_default(),

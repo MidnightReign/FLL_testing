@@ -71,11 +71,11 @@ test('series styles differ in color and dash beyond the palette length', () => {
   assert.notDeepEqual(a.dash, b.dash);
 });
 
-test('alignSeries builds columns with nulls for missing values', () => {
+test('alignSeries leaves holes undefined so only real gaps break a line', () => {
   const d = alignSeries([
     { key: 'a', x: 20, y: 2 }, { key: 'a', x: 10, y: 1 }, { key: 'b', x: 20, y: 5 }, { key: 'zz', x: 30, y: 9 },
   ], ['a', 'b']);
-  assert.deepEqual(d, [[10, 20, 30], [1, 2, null], [null, 5, null]]);
+  assert.deepEqual(d, [[10, 20, 30], [1, 2, undefined], [undefined, 5, undefined]]);
 });
 
 test('latestPerDepth keeps the newest reading at or before asOf per depth, shallow first', () => {
