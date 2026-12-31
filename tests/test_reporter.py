@@ -61,16 +61,24 @@ class SetupTests(unittest.TestCase):
             {"req": "card.transport", "method": "wifi"},
             {"req": "card.wifi"},
             {"req": "hub.set", "product": "com.example:test",
-             "mode": "periodic", "outbound": 5},
+             "mode": "periodic", "outbound": 5, "inbound": 1440},
+            {"req": "card.motion.mode", "stop": True},
+            {"req": "card.location.mode", "mode": "off"},
             {"req": "hub.status"},
         ])
+
+    def test_setup_result(self):
+        self.assertTrue(Reporter(FakeCard(), cfg()).setup())
+        self.assertFalse(Reporter(FakeCard(responses={"err": "bad"}), cfg()).setup())
+        self.assertFalse(Reporter(FakeCard(raises=True), cfg()).setup())
 
     def test_wifi_set_when_ssid_differs(self):
         card = FakeCard(wifi_ssid="old")
         Reporter(card, cfg(wifi_ssid="new", wifi_password="pw")).setup()
         self.assertEqual([r["req"] for r in card.reqs],
                          ["card.transport", "card.wifi", "card.wifi",
-                          "hub.set", "hub.status"])
+                          "hub.set", "card.motion.mode", "card.location.mode",
+                          "hub.status"])
         self.assertEqual(card.reqs[2],
                          {"req": "card.wifi", "ssid": "new", "password": "pw"})
 
@@ -78,7 +86,7 @@ class SetupTests(unittest.TestCase):
         card = FakeCard(wifi_ssid="same")
         Reporter(card, cfg(wifi_ssid="same", wifi_password="pw")).setup()
         self.assertEqual(sum(1 for r in card.reqs if "ssid" in r), 0)
-        self.assertEqual(len(card.reqs), 4)
+        self.assertEqual(len(card.reqs), 6)
 
     def test_no_wifi_set_when_absent(self):
         card = FakeCard(wifi_ssid="x")
@@ -97,7 +105,8 @@ class SendTests(unittest.TestCase):
             "body": {"sensor_type": "water_temperature", "make": "Simulated",
                      "model": "SIM-WT-100", "n": 10, "mean": 14.2, "std": 0.4,
                      "lat": 45.61012, "lon": -121.18976, "elev_m": 24.1,
-                     "depth_m": 5.3, "batch": 3}}])
+                     "depth_m": 5.3, "batch": 3},
+            "sync": True}])
 
     def test_stub_identity_and_rounding(self):
         card = FakeCard()
