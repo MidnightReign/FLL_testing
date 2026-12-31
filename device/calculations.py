@@ -87,6 +87,12 @@ def summarize(sensor, places, number):
         message[unit + "_mean"] = round(average(converted), 2)
         message[unit + "_std"] = round(spread(converted), 2)
         message[unit + "_cal"] = "file"
+    # Send the rating limits, so the website colors match the light. They are in
+    # the same unit as the number they rate, such as "ntu_good".
+    prefix = sensor["unit"] + "_" if "convert" in sensor else ""
+    for name in ("good", "marginal"):
+        if name in sensor:
+            message[prefix + name] = list(sensor[name])
     # Average the position. A real GPS may not know some or all of these.
     for name in ("lat", "lon", "elev_m", "depth_m"):
         known = [place[name] for place in places if name in place]

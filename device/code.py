@@ -28,6 +28,7 @@ from calculations import RATING_NAMES, describe, fused_rating, look_up, summariz
 # ---------- Settings ----------
 # These come from settings.toml. The second value is used if one is missing.
 PRODUCT = os.getenv("NOTEHUB_PRODUCT_UID")
+SENSOR_NAME = os.getenv("SENSOR_NAME")  # a friendly name, such as "Bridge buoy"
 WIFI_NAME = os.getenv("WIFI_SSID")
 WIFI_PASSWORD = os.getenv("WIFI_PASSWORD")
 SECONDS_BETWEEN_MEASUREMENTS = float(os.getenv("POLL_INTERVAL_S", 30))
@@ -129,7 +130,8 @@ def main():
 
     # Setup the Notecard (WiFi+Cellular comms)
     card = notecard.OpenI2C(board.I2C(), 0, 0)
-    cloud.connect(card, PRODUCT, WIFI_NAME, WIFI_PASSWORD, MINUTES_BETWEEN_SYNCS)
+    cloud.connect(card, PRODUCT, WIFI_NAME, WIFI_PASSWORD, MINUTES_BETWEEN_SYNCS,
+                  SENSOR_NAME)
 
     # SIMULATED_GPS is a setting that tells the program to use a simulated location or the real GPS reading
     gps.start(card, SIMULATED_GPS)
@@ -166,9 +168,12 @@ def main():
         # summary is a message.
         if len(places) == MEASUREMENTS_PER_SUMMARY:
             summary_number += 1
+            volts = cloud.voltage(card)
             for sensor in SENSORS:
                 if len(sensor["readings"]) > 1:  # the spread needs 2 or more
                     message = summarize(sensor, places, summary_number)
+                    if volts is not None:
+                        message["voltage"] = round(volts, 2)
                     cloud.send(card, message)
                 sensor["readings"].clear()
             places.clear()

@@ -22,13 +22,21 @@ def ask(card, request):
     return answer
 
 
-def connect(card, product, wifi_name, wifi_password, minutes):
-    """Tell the Notecard how to reach the internet."""
+def connect(card, product, wifi_name, wifi_password, minutes, name=None):
+    """Tell the Notecard how to reach the internet, and what we are called."""
     ask(card, {"req": "card.transport", "method": "wifi"})
     if wifi_name:
         ask(card, {"req": "card.wifi", "ssid": wifi_name, "password": wifi_password or ""})
-    ask(card, {"req": "hub.set", "product": product, "mode": "periodic",
-               "outbound": minutes, "inbound": 1440})
+    settings = {"req": "hub.set", "product": product, "mode": "periodic",
+                "outbound": minutes, "inbound": 1440}
+    if name:
+        settings["sn"] = name  # Notehub calls the name a "serial number"
+    ask(card, settings)
+
+
+def voltage(card):
+    """The supply voltage the Notecard sees, or None if it cannot say."""
+    return ask(card, {"req": "card.voltage"}).get("value")
 
 
 def send(card, message):
