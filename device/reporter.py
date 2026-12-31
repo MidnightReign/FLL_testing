@@ -8,12 +8,15 @@ Reporter(card, cfg): card is any object with Transaction(dict) -> dict
   wifi_password   optional WiFi password (str or None)
 """
 
+INBOUND_MIN = 1440  # check for inbound data once a day
+
 
 class Reporter:
-    def __init__(self, card, cfg):
+    def __init__(self, card, cfg, batch=0):
+        """batch: number of the last summary sent, when restored after a power-off."""
         self.card = card
         self.cfg = cfg
-        self.batch = 0
+        self.batch = batch
 
     def _tx(self, req):
         """Send one request; print and return the response, or None on error."""
@@ -29,21 +32,29 @@ class Reporter:
         return rsp
 
     def setup(self):
+        """Configure the Notecard. Returns False if any request failed."""
         cfg = self.cfg
-        self._tx({"req": "card.transport", "method": "wifi"})
+        ok = self._tx({"req": "card.transport", "method": "wifi"}) is not None
         rsp = self._tx({"req": "card.wifi"})
+        ok = ok and rsp is not None
         ssid = cfg.get("wifi_ssid")
         if ssid:
             current = rsp.get("ssid") if rsp else None
             if current != ssid:
-                self._tx({"req": "card.wifi", "ssid": ssid,
-                          "password": cfg.get("wifi_password") or ""})
-        self._tx({"req": "hub.set", "product": cfg.get("product_uid"),
-                  "mode": "periodic", "outbound": cfg.get("hub_outbound_min")})
+                ok = self._tx({"req": "card.wifi", "ssid": ssid,
+                               "password": cfg.get("wifi_password") or ""}) is not None and ok
+        for req in (
+            {"req": "hub.set", "product": cfg.get("product_uid"), "mode": "periodic",
+             "outbound": cfg.get("hub_outbound_min"), "inbound": INBOUND_MIN},
+            {"req": "card.motion.mode", "stop": True},   # accelerometer off
+            {"req": "card.location.mode", "mode": "off"},  # GPS off
+        ):
+            ok = self._tx(req) is not None and ok
         self._tx({"req": "hub.status"})
+        return ok
 
     def send(self, sensor, stats, centroid, cal=None):
-        """Queue one summary Note.
+        """Queue one summary Note and ask the Notecard to sync it now.
 
         cal: optional (n, mean, std) of the batch's calibrated values, for a
         sensor that declares calibrated_field and calibration_source.
@@ -69,4 +80,5 @@ class Reporter:
             body[q + "_mean"] = round(cal[1], 2)
             body[q + "_std"] = round(cal[2], 2)
             body[q + "_cal"] = sensor.calibration_source
-        self._tx({"req": "note.add", "file": "sensor_stats.qo", "body": body})
+        self._tx({"req": "note.add", "file": "sensor_stats.qo", "body": body,
+                  "sync": True})
