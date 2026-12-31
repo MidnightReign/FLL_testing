@@ -1,119 +1,183 @@
-"""Entry point: wiring and main loop only. Logic lives in the other modules.
+"""River water checker. The board runs this file when it starts.
 
-Sensor source and position source are chosen here and nowhere else.
+Over and over:
+  1. Read every sensor and find out where we are.
+  2. Blink the light. Worse water blinks faster.
+  3. After a number of measurements, send a summary for each sensor to the internet.
 
-One cycle: poll, add to the batch, report a full batch, then have the Notecard
-cut power until the next poll (power.py). With FEATHER_EN at N_ATTN the program
-starts again from the top; otherwise it sleeps here and loops.
+The other files:
+  calculations.py  all the math
+  gps.py           where are we? (pretend or real GPS)
+  cloud.py         sends data using the Notecard (the internet radio)
+
+To add a sensor, see the SENSORS part below.
 """
+import json
+import os
 import time
 
-STARTED = time.monotonic()
-
-import os
-
+import analogio
 import board
+import digitalio
 import notecard
 
-import batching
-import math
-import digitalio
-import config
-import geo
-import power
-import stats
-from position_sim import SimPosition
-from reporter import Reporter
-from sensor_sim import SimSensor  # noqa: F401  (swap back in below if needed)
-from sensor_turbidity import TurbiditySensor
+import cloud
+import gps
+from calculations import RATING_NAMES, describe, fused_rating, look_up, summarize
 
-cfg = config.load(os.getenv)
+# ---------- Settings ----------
+# These come from settings.toml. The second value is used if one is missing.
+PRODUCT = os.getenv("NOTEHUB_PRODUCT_UID")
+WIFI_NAME = os.getenv("WIFI_SSID")
+WIFI_PASSWORD = os.getenv("WIFI_PASSWORD")
+SECONDS_BETWEEN_MEASUREMENTS = float(os.getenv("POLL_INTERVAL_S", 30))
+# The spread needs at least 2 measurements.
+MEASUREMENTS_PER_SUMMARY = max(2, int(os.getenv("SAMPLES_PER_BATCH", 10)))
+MINUTES_BETWEEN_SYNCS = int(os.getenv("HUB_OUTBOUND_MIN", 5))
+SIMULATED_GPS = int(os.getenv("SIMULATED_GPS", 1)) == 1  # 1 = pretend, 0 = real
+# How far below the water surface the sensor hangs, in meters. Optional.
+SENSOR_DEPTH_M = os.getenv("SENSOR_DEPTH_M")
 
-if not cfg["product_uid"]:
-    # Clear console error; no summaries are sent without a Notehub project.
-    raise RuntimeError("settings.toml: NOTEHUB_PRODUCT_UID is missing; copy settings.toml.example to the CIRCUITPY drive and set it")
-
-POWER_CUT_WAIT_S = 2  # if still running after this, power is not being cut
-
-#sensor = SimSensor()
-sensor = TurbiditySensor()
-led = digitalio.DigitalInOut(board.LED)
-led.direction = digitalio.Direction.OUTPUT
-
-card = notecard.OpenI2C(board.I2C(), 0, 0)
-state = power.restore(card)
-settings_hash = power.fingerprint(cfg)
-
-reporter = Reporter(card, cfg, state["batch"] if state else 0)
-batcher = batching.Batcher(cfg["samples_per_batch"], state["samples"] if state else None)
-elapsed_ms = state["elapsed_ms"] if state else 0  # running time at this poll
-
-configured = state is not None and state["fingerprint"] == settings_hash
-if not configured:
-    configured = reporter.setup()
-
-interval = cfg["poll_interval_s"]
-settle_s = cfg["sensor_settle_ms"] / 1000
-
-wait = settle_s - (time.monotonic() - STARTED)
-if wait > 0:
-    time.sleep(wait)
-
-t_poll = time.monotonic()
-position = SimPosition(clock=lambda: elapsed_ms / 1000 + (time.monotonic() - t_poll))
-
-def norm_turbidity(raw_reading):
-    return raw_reading / 65535.0
-
-def LED_duration_seconds(LR_RULES):
-    return LR_RULES + 0.05
+# Helper function to set values with a fallback to defaults
+def setting_range(name, default):
+    """Read a range such as "0,10" from settings.toml: (lowest, highest)."""
+    low, high = os.getenv(name, default).split(",")
+    return float(low), float(high)
 
 
-while True:
-    lat, lon, elev_m, depth_m = position.fix()
+# ---------- Turbidity (cloudiness) sensor on pin A2 ----------
+# The sensor gives a voltage. Cloudier water gives a LOWER voltage.
+# A calibration table turns volts into NTU, the unit for cloudiness.
+# Power the sensor from 3.3 V: more than that can damage pin A2.
+turbidity_pin = analogio.AnalogIn(board.A2)
+ntu_table = []  # [volts, NTU] pairs, lowest volts first. Filled in by main().
 
-    reading = sensor.read()  # exactly once per poll
+
+def load_table(path):
+    """Read the [volts, NTU] pairs from the file, lowest volts first."""
+    with open(path) as file:
+        return sorted(json.load(file)["points"])
 
 
-    num_cycles = math.ceil(5.0 / LED_duration_seconds(norm_turbidity(reading))) #LEDs cycle for about 10 seconds
+def read_turbidity():
+    """The raw reading: a number from 0 (0 volts) to 65535 (3.3 volts)."""
+    return float(turbidity_pin.value)
 
-    for i in range(num_cycles):
-        led.value = True
-        time.sleep(LED_duration_seconds(norm_turbidity(reading)))
-        led.value = False
-        time.sleep(LED_duration_seconds(norm_turbidity(reading)))
 
-    batch = batcher.add((reading, lat, lon, elev_m, depth_m))
-    print("current raw sensor value: %.1f; NTU value: %.1f" % (reading, sensor.calibrate(reading)))
-    if batch is not None:
-        summary = stats.summarize([s[0] for s in batch])
-        center = geo.centroid([s[1:] for s in batch])
-        print("batch: n=%d mean=%.2f std=%.2f lat=%.5f lon=%.5f elev=%.1f depth=%.1f" % (
-            summary[0], summary[1], summary[2], center[0], center[1], center[2], center[3]))
-        cal = None
-        if hasattr(sensor, "calibrate"):
-            # Convert each sample, then summarize: the table is nonlinear.
-            cal = stats.summarize([sensor.calibrate(s[0]) for s in batch])
-            print("  %s: mean=%.2f std=%.2f (%s table)" % (
-                sensor.calibrated_field, cal[1], cal[2], sensor.calibration_source))
-        reporter.send(sensor, summary, center, cal)
+def turbidity_to_ntu(raw):
+    volts = raw * turbidity_pin.reference_voltage / 65535
+    return look_up(volts, ntu_table)
 
-    since_poll = time.monotonic() - t_poll
-    off_s = power.off_seconds(interval, since_poll, settle_s)
-    if off_s:
-        payload = power.pack(
-            settings_hash if configured else 0, reporter.batch,
-            power.next_elapsed_ms(elapsed_ms, since_poll, off_s, settle_s),
-            batcher.pending())
-        if power.request_off(card, off_s, payload):
-            time.sleep(POWER_CUT_WAIT_S)  # nothing below runs if power is cut
-            print("power: not cut, staying awake")
 
-    # Still powered: sleep the rest of the interval, never bursting to catch up.
-    # (alarm light sleep does not return on this board, so time.sleep.)
-    remaining = interval - (time.monotonic() - t_poll)
-    if remaining > 0:
-        time.sleep(remaining)
-    now = time.monotonic()
-    elapsed_ms += int((now - t_poll) * 1000)
-    t_poll = now
+# ---------- SENSORS ----------
+# To add a sensor:
+#   1. Write a function that returns one number, like read_turbidity().
+#      It can return None when it has no answer.
+#   2. Describe the sensor, like "turbidity" below.
+#   3. Add it to the SENSORS list.
+# "good" and "marginal" are ranges. A number outside both of them is BAD.
+# "convert" and "unit" are only needed if the number must be turned into
+# another unit. "readings" always starts as an empty list.
+turbidity = {
+    "kind": "water_turbidity",
+    "make": "Seeed Studio",
+    "model": "101020752",
+    "read": read_turbidity,
+    "convert": turbidity_to_ntu,
+    "unit": "ntu",
+    "good": setting_range("TURBIDITY_GOOD", "0,10"),  # NTU
+    "marginal": setting_range("TURBIDITY_MARGINAL", "0,50"),  # NTU
+    "readings": [],
+}
+
+SENSORS = [turbidity]
+
+
+# ---------- Main program ----------
+
+# Blink the LED depending on the water quality.  Fast blink is BAAAAAAD
+def blink(light, rating):
+    """Blink for about 10 seconds: GOOD slow, MARGINAL medium, BAD fast."""
+    pause = (1.0, 0.4, 0.05)[rating]  # seconds on, then the same off
+    for i in range(int(5 / pause) + 1):
+        light.value = True
+        time.sleep(pause)
+        light.value = False
+        time.sleep(pause)
+
+# Get the location (Lat, Lon) and add in the sensor depth
+def find_place(card, seconds):
+    """Where we are, using the sensor depth from the settings if there is one."""
+    place = gps.where_am_i(card, SIMULATED_GPS, seconds)
+    if SENSOR_DEPTH_M:
+        place["depth_m"] = float(SENSOR_DEPTH_M)
+    return place
+
+
+# The 'main' function is where the program runs
+def main():
+    # Make sure that we have a Notehub cloud destination configured
+    if not PRODUCT:
+        raise RuntimeError("Add NOTEHUB_PRODUCT_UID to settings.toml")
+
+    # Set up the LED
+    light = digitalio.DigitalInOut(board.LED)
+    light.direction = digitalio.Direction.OUTPUT
+
+    # Setup the turbidity calibration table
+    ntu_table.extend(load_table("/turbidity_cal.json"))
+
+    # Setup the Notecard (WiFi+Cellular comms)
+    card = notecard.OpenI2C(board.I2C(), 0, 0)
+    cloud.connect(card, PRODUCT, WIFI_NAME, WIFI_PASSWORD, MINUTES_BETWEEN_SYNCS)
+
+    # SIMULATED_GPS is a setting that tells the program to use a simulated location or the real GPS reading
+    gps.start(card, SIMULATED_GPS)
+
+    places = []  # where we were at each measurement
+    summary_number = 0
+    started = time.monotonic()  # a stopwatch, in seconds
+
+    # Repeat this code block forever
+    while True:
+        # Capture the current stopwatch time (seconds)
+        measure_time = time.monotonic()
+
+        # Loop through all of the sensors and get the readings
+        newest = []  # (sensor, number) pairs from this measurement
+        for sensor in SENSORS:
+            value = sensor["read"]()
+            newest.append((sensor, value))
+            if value is not None:  # None means the sensor had no answer
+                sensor["readings"].append(value)
+            print(describe(sensor, value))
+
+        # The time factor here is for when a simulated location is used.  If the actual GPS is
+        # configured to be used then the time will be ignored.
+        places.append(find_place(card, measure_time - started))
+
+        # Combine all the sensors into one rating (the worst one wins) and blink it
+        rating = fused_rating(newest)
+        if rating is not None:  # None means no sensor answered
+            print("Combined water rating is", RATING_NAMES[rating])
+            blink(light, rating)
+
+        # Summarize each sensor readings into a single message and send it.  Each sensor
+        # summary is a message.
+        if len(places) == MEASUREMENTS_PER_SUMMARY:
+            summary_number += 1
+            for sensor in SENSORS:
+                if len(sensor["readings"]) > 1:  # the spread needs 2 or more
+                    message = summarize(sensor, places, summary_number)
+                    cloud.send(card, message)
+                sensor["readings"].clear()
+            places.clear()
+
+        # Wait until it is time for the next measurement.
+        used = time.monotonic() - measure_time
+        time.sleep(max(0, SECONDS_BETWEEN_MEASUREMENTS - used))
+
+
+# Tells the microcontroller to run the 'main' function when it starts up
+if __name__ == "__main__":  # true when the board runs this file
+    main()

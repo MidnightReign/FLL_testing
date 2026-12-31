@@ -4,21 +4,30 @@
 # Notehub product UID, from your Notehub project (required).
 NOTEHUB_PRODUCT_UID = "com.example.yourname:your-product"
 
-# Seconds between sensor polls. Default 30 (twice a minute), minimum 0.1.
-# The Swan is only powered off between polls that are about 8 s or more apart.
+# Seconds between measurements. Default 30. Blinking takes about 10 of them.
 POLL_INTERVAL_S = 30
 
-# Samples per batch; one summary Note is sent per batch. Default 10, minimum 2.
-# 10 samples at 30 s is one Note every 5 minutes.
+# Measurements in each summary message. Default 10, minimum 2.
 SAMPLES_PER_BATCH = 10
 
-# Milliseconds the sensor is powered before it is read. Default 500.
-SENSOR_SETTLE_MS = 500
-
-# Minutes between Notecard syncs to Notehub (periodic mode). Default 5.
+# Minutes between Notecard syncs to Notehub. Default 5.
 HUB_OUTBOUND_MIN = 5
 
-# Optional WiFi credentials. Leave out if already set on the Notecard
-# (card.wifi). Safe to delete after the first successful boot.
+# 1 = pretend GPS on the Klamath River. 0 = the Notecard's real GPS
+# (needs a GPS antenna). Default 1.
+SIMULATED_GPS = 1
+
+# How far below the water surface the sensor hangs, in meters. Optional.
+# Leave it out and the pretend GPS uses half the river depth; the real GPS
+# sends no depth.
+# SENSOR_DEPTH_M = 0.5
+
+# Water rating for each sensor, as "lowest,highest". A reading inside GOOD is
+# good, otherwise inside MARGINAL is marginal, otherwise it is BAD.
+# Turbidity is in NTU. These limits are examples: choose your own.
+TURBIDITY_GOOD = "0,10"
+TURBIDITY_MARGINAL = "0,50"
+
+# WiFi name and password. Leave out if the Notecard already knows them.
 WIFI_SSID = "your-network"
 WIFI_PASSWORD = "your-password"
