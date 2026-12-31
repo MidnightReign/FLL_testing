@@ -1,0 +1,95 @@
+{
+  "transect": {
+    "lat1": 45.639877,
+    "lon1": -121.103437,
+    "lat2": 45.636026,
+    "lon2": -121.096742
+  },
+  "length_m": 674,
+  "profilers": [
+    {
+      "id": "dalles-xs-1",
+      "lat": 45.639636,
+      "lon": -121.103019,
+      "bottom": 8.8
+    },
+    {
+      "id": "dalles-xs-2",
+      "lat": 45.639155,
+      "lon": -121.102182,
+      "bottom": 15.3
+    },
+    {
+      "id": "dalles-xs-3",
+      "lat": 45.638673,
+      "lon": -121.101345,
+      "bottom": 18.3
+    },
+    {
+      "id": "dalles-xs-4",
+      "lat": 45.638192,
+      "lon": -121.100508,
+      "bottom": 19.0
+    },
+    {
+      "id": "dalles-xs-5",
+      "lat": 45.637711,
+      "lon": -121.099671,
+      "bottom": 17.9
+    },
+    {
+      "id": "dalles-xs-6",
+      "lat": 45.637229,
+      "lon": -121.098834,
+      "bottom": 15.2
+    },
+    {
+      "id": "dalles-xs-7",
+      "lat": 45.636748,
+      "lon": -121.097997,
+      "bottom": 11.1
+    },
+    {
+      "id": "dalles-xs-8",
+      "lat": 45.636267,
+      "lon": -121.09716,
+      "bottom": 5.2
+    }
+  ],
+  "surface": [
+    {
+      "id": "pool-surface-1",
+      "lat": 45.616354,
+      "lon": -121.130459,
+      "bottom": 4
+    },
+    {
+      "id": "pool-surface-2",
+      "lat": 45.645552,
+      "lon": -121.083365,
+      "bottom": 4
+    },
+    {
+      "id": "pool-surface-3",
+      "lat": 45.624708,
+      "lon": -121.112729,
+      "bottom": 4
+    },
+    {
+      "id": "pool-surface-4",
+      "lat": 45.62181,
+      "lon": -121.122214,
+      "bottom": 4
+    },
+    {
+      "id": "pool-surface-5",
+      "lat": 45.649551,
+      "lon": -121.075864,
+      "bottom": 4
+    }
+  ],
+  "center": {
+    "lat": 45.6379,
+    "lon": -121.1
+  }
+}

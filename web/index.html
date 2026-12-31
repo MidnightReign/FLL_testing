@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>WaterWatch</title>
+  <link rel="stylesheet" href="/vendor/leaflet.css">
+  <link rel="stylesheet" href="/vendor/uPlot.min.css">
+  <link rel="stylesheet" href="/style.css">
+  <script type="importmap">
+    { "imports": { "three": "/vendor/three.module.min.js" } }
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <h1>WaterWatch</h1>
+    <nav class="tabs" role="tablist" aria-label="Views">
+      <button id="tab-map" role="tab" aria-selected="true">Map</button>
+      <button id="tab-section" role="tab" aria-selected="false">Cross-section</button>
+      <button id="tab-analysis" role="tab" aria-selected="false">Data analysis</button>
+    </nav>
+    <button id="help-btn" class="ghost" aria-label="What am I looking at?">? Help</button>
+  </header>
+
+  <form id="filters" class="filters" onsubmit="return false">
+    <label>Measurement
+      <select id="f-type" aria-label="Measurement type"></select>
+    </label>
+    <label>Time period
+      <select id="f-window" aria-label="Time period">
+        <option value="24h">Last 24 hours</option>
+        <option value="7d" selected>Last 7 days</option>
+        <option value="30d">Last 30 days</option>
+        <option value="all">All time</option>
+      </select>
+    </label>
+    <label>Depth (m)
+      <span class="pair">
+        <input id="f-dmin" type="number" min="0" step="0.5" placeholder="from" aria-label="Minimum depth in metres">
+        <span aria-hidden="true">–</span>
+        <input id="f-dmax" type="number" min="0" step="0.5" placeholder="to" aria-label="Maximum depth in metres">
+      </span>
+    </label>
+    <span id="f-status" class="status" role="status" aria-live="polite"></span>
+  </form>
+
+  <main>
+    <section id="view-map" class="view">
+      <div id="map" aria-label="Map of sensors"></div>
+      <div id="map-empty" class="overlay-msg" hidden></div>
+      <div id="tiles-note" class="note" hidden>Map background unavailable (no internet). Sensors are still shown.</div>
+
+      <div class="map-tools">
+        <button id="fit-btn" title="Zoom to show every sensor">Show all sensors</button>
+        <button id="draw-btn" title="Draw a line across the water to see a cross-section">Draw a cross-section line</button>
+        <div class="row-tools">
+          <button id="select-btn" aria-pressed="false" title="Choose several sensors to compare in Data analysis">Select sensors</button>
+          <button id="list-btn" title="Find and choose sensors from a list">Sensor list</button>
+          <label class="toggle" title="Shade published water depth (bathymetry) around the sensors"><input id="bathy-toggle" type="checkbox"> Water depth</label>
+        </div>
+        <div id="bathy-note" class="hint" hidden></div>
+        <div id="select-bar" class="card selbar" hidden>
+          <div class="seg" role="group" aria-label="How to select">
+            <button id="sel-tap" aria-pressed="true">Tap dots</button>
+            <button id="sel-lasso" aria-pressed="false">Draw around</button>
+          </div>
+          <div class="seg" role="group" aria-label="Add or remove">
+            <button id="sel-add" aria-pressed="true">Add</button>
+            <button id="sel-remove" aria-pressed="false">Remove</button>
+          </div>
+          <div id="sel-hint" class="sel-hint"></div>
+        </div>
+        <div id="sel-chip" class="card chip" hidden>
+          <strong id="sel-count"></strong>
+          <button id="sel-analyze" class="primary">Analyze</button>
+          <button id="sel-clear" class="ghost">Clear</button>
+        </div>
+        <div id="draw-hint" class="hint" hidden></div>
+        <div id="transect-card" class="card" hidden>
+          <div id="transect-info"></div>
+          <div class="row">
+            <button id="transect-open" class="primary">View cross-section</button>
+            <button id="transect-clear" class="ghost">Clear</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="legend-map" class="legend"></div>
+      <div id="legend-bathy" class="legend legend-bathy" hidden></div>
+
+      <aside id="sensor-list" class="detail" hidden aria-labelledby="list-title">
+        <button id="list-close" class="ghost close" aria-label="Close sensor list">✕</button>
+        <h2 id="list-title">Sensors</h2>
+        <input id="list-search" type="search" placeholder="Search by sensor name" aria-label="Search sensors by name">
+        <div class="row list-actions">
+          <button id="list-all">Select all shown</button>
+          <button id="list-clear" class="ghost">Clear</button>
+        </div>
+        <ul id="list-items" class="sensor-items"></ul>
+      </aside>
+
+      <aside id="detail" class="detail" hidden aria-live="polite">
+        <button id="detail-close" class="ghost close" aria-label="Close details">✕</button>
+        <div id="detail-body"></div>
+      </aside>
+    </section>
+
+    <section id="view-section" class="view" hidden>
+      <div class="s-tools">
+        <label>Width of strip (m)
+          <input id="s-buffer" type="number" min="10" max="5000" step="10" value="200">
+        </label>
+        <label>Stretch depth
+          <input id="s-exag" type="range" min="1" max="200" step="1" value="10">
+          <output id="s-exag-val">×10</output>
+        </label>
+        <label class="check"><input id="s-interp" type="checkbox"> Fill in between sensors (estimate)</label>
+        <button id="s-reset">Reset view</button>
+      </div>
+      <div id="s-stage" class="stage">
+        <div id="gl"></div>
+        <canvas id="s-2d" hidden></canvas>
+        <div id="s-msg" class="overlay-msg" hidden></div>
+        <div id="s-notice" class="note" hidden></div>
+        <div id="s-badge" class="badge" hidden>Estimated: smoothed between sensors</div>
+        <div id="s-bottom" class="floor-label" hidden></div>
+        <div id="s-tip" class="tip" hidden></div>
+        <div id="legend-section" class="legend"></div>
+      </div>
+    </section>
+    <section id="view-analysis" class="view" hidden>
+      <div class="a-scroll">
+        <div id="a-empty" class="a-empty" hidden></div>
+        <div id="a-body" hidden>
+          <div class="a-head">
+            <div>
+              <h2>Data analysis</h2>
+              <div id="a-sel" class="muted"></div>
+            </div>
+            <div class="row">
+              <button id="a-change">Change selection</button>
+              <a id="a-csv" class="button primary" download>Download CSV</a>
+            </div>
+          </div>
+          <div id="a-csv-note" class="inline-note" hidden></div>
+
+          <section class="a-card" aria-labelledby="a-ts-title">
+            <div class="a-card-head">
+              <h3 id="a-ts-title">Readings over time</h3>
+              <div id="a-bucket" class="seg" role="group" aria-label="Averaging">
+                <button data-b="auto">Auto</button><button data-b="raw">Every reading</button><button data-b="hour">Hourly</button><button data-b="day">Daily</button><button data-b="week">Weekly</button>
+              </div>
+            </div>
+            <div id="a-avg-label" class="caption"></div>
+            <div id="a-ts" class="a-chart"></div>
+            <div class="caption">Each line is one sensor. A buoy that measures at clearly separate depths gets one line per depth. Click a name under the chart to hide or show its line. Drag across the chart to zoom; double-click to reset.</div>
+          </section>
+
+          <section class="a-card" aria-labelledby="a-table-title">
+            <h3 id="a-table-title">Summary</h3>
+            <div class="table-wrap"><table id="a-table" class="a-table"></table></div>
+          </section>
+
+          <section class="a-card" aria-labelledby="a-prof-title">
+            <h3 id="a-prof-title">Depth profile</h3>
+            <div id="a-prof-cap" class="caption"></div>
+            <div id="a-profile" class="a-profile"></div>
+          </section>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer id="timebar" class="timebar" hidden>
+    <button id="play" aria-label="Play through time">▶</button>
+    <input id="slider" type="range" min="0" max="1000" step="1" value="1000" aria-label="Show data as of this time">
+    <span id="asof" class="asof">Latest</span>
+  </footer>
+
+  <dialog id="help">
+    <h2>What am I looking at?</h2>
+    <p>Each dot on the <strong>Map</strong> is a sensor in the water. Its color shows the latest reading for the measurement you chose (see the color key). Gray, faded dots haven't reported in over two days. Tap a dot to see its details and history.</p>
+    <p>The shaded band on a history chart shows how much the readings varied (one standard deviation). A narrow band means steady readings.</p>
+    <p>Use <strong>Draw a cross-section line</strong> on the map, then <strong>View cross-section</strong> to see a 3D slice of the water: left to right is distance along your line, and up and down is depth. Drag to turn it, scroll or pinch to zoom, and tap a dot for its numbers.</p>
+    <p><strong>Colors:</strong> choose <strong>Colors…</strong> on the color key to change how readings become colors. <em>Auto</em> stretches the colors over the readings on screen so small differences stand out (it holds still while playing through time). <em>Standard</em> uses a fixed, typical range for each measurement. <em>Custom</em> lets you type your own lowest and highest values. You can also pick a palette, reverse it, or make your own. ▼ or ▲ on the key means some readings are outside the range and are shown in the end color. Your choices are remembered in this browser for each measurement.</p>
+    <p><strong>Data analysis</strong> compares the sensors you select (use <strong>Select sensors</strong> or <strong>Sensor list</strong> on the map). It shows their readings over time, a summary table, and, for buoys that measure at several depths, a depth profile. <strong>Download CSV</strong> saves the readings for a spreadsheet.</p>
+    <p>The slider at the bottom lets you step back through time. The floor (bottom) in the cross-section comes from published bathymetry where the server has it, shown in slate blue, with its source and grid size named on screen. Elsewhere it is a guess based on how deep the sensors reach, shown in brown, and faded where sensors are far apart. Published grids can be coarse (hundreds of metres), so narrow channels may look too shallow. Turn on <strong>Water depth</strong> on the map to see the bathymetry from above.</p>
+    <form method="dialog"><button class="primary">Got it</button></form>
+  </dialog>
+
+  <script src="/vendor/leaflet.js"></script>
+  <script src="/vendor/uPlot.iife.min.js"></script>
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

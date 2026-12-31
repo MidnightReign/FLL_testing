@@ -1,0 +1,25 @@
+[Unit]
+Description=WaterWatch sensor server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=waterwatch
+Group=waterwatch
+# Holds WATERWATCH_INGEST_TOKEN (created by install.sh, readable only by root/waterwatch)
+EnvironmentFile=/etc/waterwatch/waterwatch.env
+# Listens on localhost only; Caddy is the only thing exposed to the internet.
+ExecStart=/opt/waterwatch/waterwatch --listen 127.0.0.1 --port 8080 --db /var/lib/waterwatch/waterwatch.db
+Restart=on-failure
+RestartSec=3
+
+# Hardening
+StateDirectory=waterwatch
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/waterwatch
+
+[Install]
+WantedBy=multi-user.target

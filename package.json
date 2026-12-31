@@ -1,0 +1,10 @@
+{
+  "name": "waterwatch-web",
+  "private": true,
+  "type": "module",
+  "description": "Dev tooling only: web helper tests and the demo-data seeder. The shipped app is the Rust executable.",
+  "scripts": {
+    "test:web": "node --test \"tools/test/*.test.mjs\"",
+    "seed": "node tools/seed.mjs"
+  }
+}

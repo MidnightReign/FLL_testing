@@ -1,0 +1,21 @@
+# WaterWatch reverse proxy (template). install.sh fills in the domain, web login and password hash
+# from /etc/waterwatch/caddy.vars on every deploy, so edits here go live with the next deploy.
+# Caddy gets and renews the HTTPS certificate automatically.
+
+__DOMAIN__ {
+	encode gzip
+
+	# Notehub ingest: no password here, the app checks the X-Ingest-Token header.
+	@public path /api/v1/ingest /healthz
+	handle @public {
+		reverse_proxy 127.0.0.1:8080
+	}
+
+	# Everything else (map, 3D view, read API) requires a login.
+	handle {
+		basic_auth {
+			__USER__ __HASH__
+		}
+		reverse_proxy 127.0.0.1:8080
+	}
+}

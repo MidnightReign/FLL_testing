@@ -1,0 +1,29 @@
+{
+  "results": [
+    {
+      "dataset": "gebco2020",
+      "elevation": 48.0,
+      "location": {
+        "lat": 45.638,
+        "lng": -121.1
+      }
+    },
+    {
+      "dataset": "gebco2020",
+      "elevation": -188.0,
+      "location": {
+        "lat": 46.5,
+        "lng": -124.5
+      }
+    },
+    {
+      "dataset": "gebco2020",
+      "elevation": 52.0,
+      "location": {
+        "lat": 45.637,
+        "lng": -121.098
+      }
+    }
+  ],
+  "status": "OK"
+}
