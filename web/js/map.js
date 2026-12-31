@@ -1,7 +1,9 @@
 // 2D map view: sensor markers, detail panel with history chart, transect drawing.
 import { getObservations, getJSON } from './api.js';
-import { colorFor, formatValue, formatAgo, formatTime, STALE_AFTER_S } from './catalog.js';
-import { $, h, renderLegend, cssVar, debounce } from './ui.js';
+import { colorFor, formatValue, formatAgo, formatTime } from './catalog.js';
+import { $, h, renderLegend, cssVar, debounce, ratingBadge, ratingDots } from './ui.js';
+import { rate, RATINGS } from './rating.js';
+import { gapFor, currentAt, lastAtOrBefore, breakAtGaps } from './gaps.js';
 import { createLasso, pointInPolygon } from './lasso.js';
 
 const L = window.L;
@@ -13,18 +15,6 @@ function haversine(lat1, lon1, lat2, lon2) {
   const r = Math.PI / 180;
   const a = Math.sin(((lat2 - lat1) * r) / 2) ** 2 + Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.sin(((lon2 - lon1) * r) / 2) ** 2;
   return 2 * 6371008.8 * Math.asin(Math.sqrt(a));
-}
-
-/** Last element with ts <= t in an ascending-by-ts array, or null. */
-function lastAtOrBefore(arr, t) {
-  let lo = 0;
-  let hi = arr.length - 1;
-  let ans = null;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    if (arr[mid].ts <= t) { ans = arr[mid]; lo = mid + 1; } else hi = mid - 1;
-  }
-  return ans;
 }
 
 export function createMapView(ctx) {
@@ -46,6 +36,25 @@ export function createMapView(ctx) {
   const drawLayer = L.layerGroup().addTo(map);
   let byKey = new Map(); // key -> observations ascending by ts
   let markers = new Map(); // key -> L.circleMarker
+  let gaps = new Map(); // key -> seconds a reading stays current
+  const nowT = () => state.asOf ?? Date.now() / 1000;
+  const curOf = (k) => currentAt(byKey.get(k) || [], nowT(), gaps.get(k));
+  /** Where to draw a key even without a current reading: its latest known place at this time. */
+  function placeOf(k) {
+    const arr = byKey.get(k);
+    return (arr && (lastAtOrBefore(arr, nowT()) || arr[0])) || ctx.sensorOf(deviceOf(k));
+  }
+  /** Every sensor of this measurement, including those silent for the whole time period. */
+  function allKeys() {
+    const keys = new Set(byKey.keys());
+    for (const s of state.sensors) {
+      if (s.sensor_type !== state.type) continue;
+      if (state.depthMin != null && s.depth < state.depthMin) continue;
+      if (state.depthMax != null && s.depth > state.depthMax) continue;
+      keys.add(keyOf(s));
+    }
+    return keys;
+  }
   let firstFit = true;
   let selected = null; // key
   let chart = null;
@@ -86,6 +95,7 @@ export function createMapView(ctx) {
         if (!byKey.has(k)) byKey.set(k, []);
         byKey.get(k).push(o);
       }
+      gaps = new Map([...byKey].map(([k, arr]) => [k, gapFor(arr.map((o) => o.ts))]));
       ctx.status(capped ? 'Showing the most recent part of a very large data set.' : '', capped);
       render();
       ctx.dataChanged();
@@ -102,33 +112,28 @@ export function createMapView(ctx) {
 
   // ---------- markers ----------
   function render() {
-    const asOf = state.asOf ?? Infinity;
-    const nowRef = state.asOf ?? Date.now() / 1000;
-    const latest = [];
-    for (const [k, arr] of byKey) {
-      const o = lastAtOrBefore(arr, asOf);
-      if (o) latest.push([k, o]);
-    }
+    const entries = [...allKeys()].map((k) => [k, curOf(k), placeOf(k)]).filter(([, , at]) => at);
     const windowValues = [];
     for (const arr of byKey.values()) for (const o of arr) windowValues.push(o.mean);
-    const scale = ctx.scaleFor(latest.map(([, o]) => o.mean), windowValues);
+    const scale = ctx.scaleFor(entries.flatMap(([, o]) => (o ? [o.mean] : [])), windowValues);
     state.scale = scale;
     renderLegend($('legend-map'), scale, [
-      h('span', {}, h('span', { class: 'swatch', style: 'background:#9aa0a6;opacity:.5;border:1px dashed #5f6368' }), 'Gray = no report in 2 days'),
+      h('span', {}, h('span', { class: 'swatch hollow' }), 'Hollow = no reading at this time'),
     ], ctx.openColors);
 
     const seen = new Set();
     const bounds = [];
-    for (const [k, o] of latest) {
+    for (const [k, o, at] of entries) {
       seen.add(k);
-      const stale = nowRef - o.ts > STALE_AFTER_S;
-      const style = stale
-        ? { fillColor: '#9aa0a6', fillOpacity: 0.35, color: '#5f6368', weight: 2, dashArray: '3 3' }
-        : { fillColor: colorFor(o.mean, scale), fillOpacity: 0.95, color: '#ffffff', weight: 2, dashArray: null };
+      const device = deviceOf(k);
+      const limits = ctx.limitsFor(device);
+      const style = o
+        ? { fillColor: colorFor(o.mean, scale, limits), fillOpacity: 0.95, color: '#ffffff', weight: 2, dashArray: null }
+        : { fillColor: '#ffffff', fillOpacity: 0.35, color: '#5f6368', weight: 2.5, dashArray: '3 3' };
       style.radius = coarse ? 13 : 10;
       let m = markers.get(k);
       if (!m) {
-        m = L.circleMarker([o.lat, o.lon], style).addTo(markerLayer);
+        m = L.circleMarker([at.lat, at.lon], style).addTo(markerLayer);
         // while drawing, the click bubbles to the map handler, which places the line point
         m.on('click', () => {
           if (drawing) return;
@@ -137,12 +142,13 @@ export function createMapView(ctx) {
         });
         markers.set(k, m);
       } else {
-        m.setLatLng([o.lat, o.lon]);
+        m.setLatLng([at.lat, at.lon]);
         m.setStyle(style);
       }
-      m.bindTooltip(`${o.device_id}: ${formatValue(o.mean, scale)}${stale ? ' (stale)' : ''}`, { direction: 'top' });
+      const rating = o ? rate(o.mean, limits) : null;
+      m.bindTooltip(`${ctx.nameOf(device)}: ${o ? formatValue(o.mean, scale) + (rating === null ? '' : ` ${RATINGS[rating].label}`) : 'no reading'}`, { direction: 'top' });
       if (k === selected) m.setStyle({ color: cssVar('--accent') || '#0b6e99', weight: 4 });
-      bounds.push([o.lat, o.lon]);
+      bounds.push([at.lat, at.lon]);
     }
     for (const [k, m] of markers) {
       if (!seen.has(k)) { markerLayer.removeLayer(m); markers.delete(k); }
@@ -152,7 +158,7 @@ export function createMapView(ctx) {
     else if (selected) refreshDetailHeader();
 
     if (firstFit && bounds.length) { fit(bounds); firstFit = false; }
-    emptyState(latest.length);
+    emptyState(entries.length);
   }
 
   // ---------- bathymetry layer ----------
@@ -307,15 +313,16 @@ export function createMapView(ctx) {
     for (const s of state.sensors || []) {
       const d = by.get(s.device_id) || { id: s.device_id, types: new Set(), last: 0 };
       d.types.add(s.sensor_type);
+      d.name = ctx.nameOf(s.device_id);
       d.last = Math.max(d.last, s.last_seen);
       by.set(s.device_id, d);
     }
-    return [...by.values()].sort((a, b) => a.id.localeCompare(b.id));
+    return [...by.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   }
 
   function shownDevices() {
     const q = $('list-search').value.trim().toLowerCase();
-    return devicesForList().filter((d) => !q || d.id.toLowerCase().includes(q));
+    return devicesForList().filter((d) => !q || `${d.name} ${d.id}`.toLowerCase().includes(q));
   }
 
   function renderList() {
@@ -324,7 +331,7 @@ export function createMapView(ctx) {
       h('label', {},
         h('input', { type: 'checkbox', checked: sel.has(d.id), onchange: () => sel.toggle(d.id) }),
         h('span', {},
-          h('strong', {}, d.id),
+          h('strong', {}, d.name),
           h('div', { class: 'meta' }, [...d.types].map((t) => ctx.typeLabel(t)).join(', ')),
           h('div', { class: 'meta' }, 'Last report ' + formatAgo(d.last)))))) : [h('li', { class: 'meta' }, 'No sensors match.')]));
   }
@@ -375,24 +382,28 @@ export function createMapView(ctx) {
     if (!$('detail').hidden) fillDetailNumbers();
   }
 
-  function currentObs() {
-    const arr = byKey.get(selected);
-    return arr ? lastAtOrBefore(arr, state.asOf ?? Infinity) : null;
-  }
-
   function fillDetailNumbers() {
-    const o = currentObs();
     const box = $('detail-numbers');
-    if (!o || !box) return;
+    if (!selected || !box) return;
+    const device = deviceOf(selected);
+    const sensor = ctx.sensorOf(device);
+    const o = curOf(selected);
+    const last = lastAtOrBefore(byKey.get(selected) || [], nowT());
+    const at = placeOf(selected);
     const sc = state.scale;
+    const limits = ctx.limitsFor(device);
+    const lastTs = last ? last.ts : state.asOf == null ? sensor?.last_seen : null;
     box.replaceChildren(
-      h('div', { class: 'big' }, formatValue(o.mean, sc), o.stddev != null ? h('small', {}, ` ± ${formatValue(o.stddev, null)}`) : ''),
+      o
+        ? h('div', { class: 'big' }, formatValue(o.mean, sc), o.stddev != null ? h('small', {}, ` ± ${formatValue(o.stddev, null)}`) : '')
+        : h('div', { class: 'no-reading' }, 'No reading at this time'),
+      o && limits ? ratingBadge(rate(o.mean, limits)) : '',
       h('dl', {},
-        h('dt', {}, 'Sensor'), h('dd', {}, o.device_id),
+        h('dt', {}, 'Sensor'), h('dd', {}, ctx.nameOf(device)),
         h('dt', {}, 'Measuring'), h('dd', {}, sc.label),
-        h('dt', {}, 'Depth'), h('dd', {}, `${formatValue(o.depth, null)} m`),
-        h('dt', {}, 'Last report'), h('dd', {}, `${formatAgo(o.ts, state.asOf ?? undefined)} (${formatTime(o.ts)})`),
-        h('dt', {}, 'Location'), h('dd', {}, `${o.lat.toFixed(5)}, ${o.lon.toFixed(5)}`),
+        h('dt', {}, 'Depth'), h('dd', {}, sensor?.depth_unknown ? 'not reported' : `${formatValue(at.depth, null)} m`),
+        h('dt', {}, 'Last report'), h('dd', {}, lastTs ? `${formatAgo(lastTs, state.asOf ?? undefined)} (${formatTime(lastTs)})` : 'none yet'),
+        h('dt', {}, 'Location'), h('dd', {}, `${at.lat.toFixed(5)}, ${at.lon.toFixed(5)}${sensor?.position_estimated ? ' (estimated)' : ''}`),
       ),
     );
   }
@@ -400,7 +411,7 @@ export function createMapView(ctx) {
   const RANGES = { '24h': 86400, '7d': 7 * 86400, '30d': 30 * 86400, all: null };
 
   async function openDetail() {
-    const o = currentObs();
+    const o = selected && placeOf(selected);
     if (!o) return;
     const panel = $('detail');
     panel.hidden = false;
@@ -408,8 +419,9 @@ export function createMapView(ctx) {
     const body = $('detail-body');
     const rk = rangeKey ?? state.windowKey;
     body.replaceChildren(
-      h('h2', {}, o.device_id),
+      h('h2', {}, ctx.nameOf(o.device_id)),
       h('div', { class: 'sub' }, state.scale.blurb),
+      h('button', { class: 'primary', onclick: () => ctx.openPackage(o.device_id) }, 'View sensor package'),
       h('div', { id: 'detail-numbers' }),
       h('div', { class: 'range', role: 'group', 'aria-label': 'History range' },
         ...Object.keys(RANGES).map((r) => h('button', {
@@ -436,10 +448,11 @@ export function createMapView(ctx) {
     if (chart) { chart.destroy(); chart = null; }
     if (rows.length < 2) { el.textContent = rows.length ? 'Only one reading so far.' : 'No readings in this range.'; return; }
     el.replaceChildren();
-    const xs = rows.map((r) => r.ts);
-    const mean = rows.map((r) => r.mean);
-    const up = rows.map((r) => r.mean + (r.stddev ?? 0));
-    const lo = rows.map((r) => r.mean - (r.stddev ?? 0));
+    const pts = breakAtGaps(rows.map((r) => ({ x: r.ts, y: r.mean, sd: r.stddev ?? 0 })), gapFor(rows.map((r) => r.ts)));
+    const xs = pts.map((p) => p.x);
+    const mean = pts.map((p) => p.y);
+    const up = pts.map((p) => (p.y === null ? null : p.y + p.sd));
+    const lo = pts.map((p) => (p.y === null ? null : p.y - p.sd));
     const accent = cssVar('--accent') || '#0b6e99';
     const text = cssVar('--muted') || '#666';
     const grid = cssVar('--line') || '#ddd';
@@ -454,11 +467,12 @@ export function createMapView(ctx) {
       ],
       series: [
         {},
-        { label: 'Average', stroke: accent, width: 2, points: { show: rows.length < 60 } },
+        { label: 'Average', stroke: accent, width: 2, points: { show: false } },
         { label: 'Upper', stroke: 'rgba(0,0,0,0)', points: { show: false } },
         { label: 'Lower', stroke: 'rgba(0,0,0,0)', points: { show: false } },
       ],
       bands: [{ series: [2, 3], fill: accent + '33' }],
+      plugins: [ratingDots([ctx.limitsFor(rows[0].device_id, rows[0].sensor_type)], rows.length < 200 ? 3.5 : 2)],
     }, [xs, mean, up, lo], el);
   }
 

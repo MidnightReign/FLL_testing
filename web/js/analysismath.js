@@ -156,13 +156,14 @@ export function mergeBuckets(buckets, levelsByDev, halfBucket = 0) {
 }
 
 /**
- * Aligns point lists into uPlot's columnar format: [xs, ...ys] with null where a series has no
- * value at an x. `points` items: {key, x, y}. `keys` fixes the series order.
+ * Aligns point lists into uPlot's columnar format: [xs, ...ys]. A series with nothing at an x gets
+ * `undefined` (the line carries across it); a point with y = null is a real gap (the line breaks).
+ * `points` items: {key, x, y}. `keys` fixes the series order.
  */
 export function alignSeries(points, keys) {
   const xs = [...new Set(points.map((p) => p.x))].sort((a, b) => a - b);
   const xi = new Map(xs.map((x, i) => [x, i]));
-  const cols = keys.map(() => new Array(xs.length).fill(null));
+  const cols = keys.map(() => new Array(xs.length).fill(undefined));
   const ki = new Map(keys.map((k, i) => [k, i]));
   for (const p of points) {
     const k = ki.get(p.key);

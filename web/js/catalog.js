@@ -4,6 +4,8 @@
 // (e.g. `turbidity`) and each calibrated quantity under `<type>_<quantity>` (e.g. `turbidity_ntu`).
 // Each is its own measurement here. An entry without min/max has no standard range and autoscales.
 
+import { RATINGS, rate } from './rating.js';
+
 export const CATALOG = {
   temperature: { label: 'Water temperature', unit: '°C', min: 6, max: 20, blurb: 'How warm the water is.' },
   turbidity_ntu: { label: 'Turbidity (cloudiness)', unit: 'NTU', min: 0, max: 25, blurb: 'How cloudy the water is, calibrated to NTU. Higher means murkier.' },
@@ -93,12 +95,18 @@ export function positionFor(value, scale) {
   return (value - min) / (max - min);
 }
 
-export function rgbFor(value, scale) {
-  return rgbAt(positionFor(value, scale), scale.stops || STOPS);
+/**
+ * A rated measurement (GOOD / MARGINAL / BAD) is colored by its rating, using the sensor's own
+ * `limits` when given. Anything else follows the color scale.
+ */
+export function colorFor(value, scale, limits) {
+  if (scale.rated) return RATINGS[rate(value, limits || scale.limits)]?.color || '#9aa0a6';
+  return colorAt(positionFor(value, scale), scale.stops || STOPS);
 }
 
-export function colorFor(value, scale) {
-  return colorAt(positionFor(value, scale), scale.stops || STOPS);
+export function rgbFor(value, scale, limits) {
+  if (scale.rated) return hexToRgb(colorFor(value, scale, limits));
+  return rgbAt(positionFor(value, scale), scale.stops || STOPS);
 }
 
 export function formatValue(v, scale, digits) {
@@ -118,5 +126,3 @@ export function formatAgo(tsSec, nowSec = Date.now() / 1000) {
 export function formatTime(tsSec) {
   return new Date(tsSec * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 }
-
-export const STALE_AFTER_S = 48 * 3600;

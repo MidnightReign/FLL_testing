@@ -18,8 +18,14 @@ Filters: `type`, `bbox`. One entry per device and sensor type, at its latest pos
 
 ```json
 {"sensors":[{"device_id":"buoy-1","sensor_type":"temperature","lat":47.6,"lon":-122.3,"depth":2.5,
-             "mean":12.3,"stddev":0.4,"n":30,"last_seen":1704289510}]}
+             "mean":12.3,"stddev":0.4,"n":30,"last_seen":1704289510,"depth_unknown":false,
+             "make":null,"model":null,"good":null,"marginal":null,"name":"Bridge buoy","voltage":4.98,
+             "elev_m":110.3,"position_estimated":false}]}
 ```
+
+`good` and `marginal` are the rating ranges `[lowest, highest]` the device sent, or `null`. `name`,
+`voltage`, `elev_m` and `position_estimated` belong to the whole device. Observations with no reported
+depth have `depth` 0 and `depth_unknown: true`, and their CSV depth column is empty.
 
 ## `GET /observations`
 Filters: `type`, `device`, `from`, `to`, `depth_min`, `depth_max`, `bbox`. Ordered by time.

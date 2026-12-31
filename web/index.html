@@ -16,6 +16,7 @@
     <h1>WaterWatch</h1>
     <nav class="tabs" role="tablist" aria-label="Views">
       <button id="tab-map" role="tab" aria-selected="true">Map</button>
+      <button id="tab-package" role="tab" aria-selected="false">Sensor package</button>
       <button id="tab-section" role="tab" aria-selected="false">Cross-section</button>
       <button id="tab-analysis" role="tab" aria-selected="false">Data analysis</button>
     </nav>
@@ -23,7 +24,7 @@
   </header>
 
   <form id="filters" class="filters" onsubmit="return false">
-    <label>Measurement
+    <label class="f-type">Measurement
       <select id="f-type" aria-label="Measurement type"></select>
     </label>
     <label>Time period
@@ -34,7 +35,7 @@
         <option value="all">All time</option>
       </select>
     </label>
-    <label>Depth (m)
+    <label class="f-depth">Depth (m)
       <span class="pair">
         <input id="f-dmin" type="number" min="0" step="0.5" placeholder="from" aria-label="Minimum depth in metres">
         <span aria-hidden="true">–</span>
@@ -103,6 +104,16 @@
         <button id="detail-close" class="ghost close" aria-label="Close details">✕</button>
         <div id="detail-body"></div>
       </aside>
+    </section>
+
+    <section id="view-package" class="view" hidden>
+      <div class="a-scroll">
+        <div class="p-pick">
+          <label>Sensor package (Notecard) <select id="p-device"></select></label>
+          <button id="p-map">Show on map</button>
+        </div>
+        <div id="p-body"></div>
+      </div>
     </section>
 
     <section id="view-section" class="view" hidden>
@@ -179,7 +190,9 @@
 
   <dialog id="help">
     <h2>What am I looking at?</h2>
-    <p>Each dot on the <strong>Map</strong> is a sensor in the water. Its color shows the latest reading for the measurement you chose (see the color key). Gray, faded dots haven't reported in over two days. Tap a dot to see its details and history.</p>
+    <p>Each dot on the <strong>Map</strong> is a sensor in the water. Its color shows the reading for the measurement you chose (see the color key). A hollow gray dot means there is <strong>no reading</strong> for that time: the sensor's last report is older than its usual reporting interval allows. Tap a dot to see its details and history.</p>
+    <p>Measurements with a water rating are colored <strong>GOOD</strong> (green), <strong>MARGINAL</strong> (amber) or <strong>BAD</strong> (red), using the limits set on the sensor. The sensor's light rates each single measurement; this page rates the average it sends.</p>
+    <p><strong>Sensor package</strong> shows everything from one Notecard together: every sensor on it, its latest values and history.</p>
     <p>The shaded band on a history chart shows how much the readings varied (one standard deviation). A narrow band means steady readings.</p>
     <p>Use <strong>Draw a cross-section line</strong> on the map, then <strong>View cross-section</strong> to see a 3D slice of the water: left to right is distance along your line, and up and down is depth. Drag to turn it, scroll or pinch to zoom, and tap a dot for its numbers.</p>
     <p><strong>Colors:</strong> choose <strong>Colors…</strong> on the color key to change how readings become colors. <em>Auto</em> stretches the colors over the readings on screen so small differences stand out (it holds still while playing through time). <em>Standard</em> uses a fixed, typical range for each measurement. <em>Custom</em> lets you type your own lowest and highest values. You can also pick a palette, reverse it, or make your own. ▼ or ▲ on the key means some readings are outside the range and are shown in the end color. Your choices are remembered in this browser for each measurement.</p>

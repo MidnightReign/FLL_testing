@@ -1,7 +1,7 @@
 //! `POST /api/v1/ingest`: authenticate, normalize, validate, store.
 
 use crate::app::AppState;
-use crate::db::{InsertOutcome, NewObservation};
+use crate::db::{InsertOutcome, NewObservation, ObsMeta};
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
@@ -59,6 +59,24 @@ fn non_negative(v: &Value, name: &str) -> Result<f64, String> {
     Ok(x)
 }
 
+/// An optional rating range, `[lowest, highest]`.
+fn range(body: &Map<String, Value>, name: &str) -> Result<Option<[f64; 2]>, String> {
+    let Some(v) = body.get(name).filter(|v| !v.is_null()) else { return Ok(None) };
+    let bad = || format!("field {name} must be [lowest, highest]");
+    match v.as_array().map(Vec::as_slice) {
+        Some([lo, hi]) => {
+            let (lo, hi) = (lo.as_f64().ok_or_else(bad)?, hi.as_f64().ok_or_else(bad)?);
+            if lo.is_finite() && hi.is_finite() && lo <= hi { Ok(Some([lo, hi])) } else { Err(bad()) }
+        }
+        _ => Err(bad()),
+    }
+}
+
+/// Optional text; blank or non-text values count as absent.
+fn text(v: Option<&Value>) -> Option<String> {
+    v.and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+}
+
 /// Calibrated quantities carried next to the raw statistics: every `<q>_mean` field (with optional
 /// `<q>_std`) names one, e.g. `ntu_mean`/`ntu_std` from a turbidity sensor. Returns `(q, mean, std)`
 /// sorted by name; `q` is lower-cased.
@@ -89,6 +107,10 @@ fn calibrated(body: &Map<String, Value>) -> Result<Vec<(String, f64, Option<f64>
 /// The first observation holds the raw statistics (`mean`/`std`) under `sensor_type`. Each calibrated
 /// quantity `<q>` (fields `<q>_mean`, `<q>_std`) adds one more observation of type `<sensor_type>_<q>`,
 /// sharing the reading's time, position, depth, `n` and `bottom_depth`.
+///
+/// The field devices do not always know everything. A missing depth is stored as 0 and marked
+/// unknown, a missing position falls back to Notehub's `best_lat`/`best_lon` estimate, and a missing
+/// or zero `when` falls back to `received`. `water_turbidity` is stored as `turbidity`.
 pub fn normalize(item: &Value) -> Result<Vec<NewObservation>, String> {
     let obj = item.as_object().ok_or("reading must be a JSON object")?;
     let envelope = obj.contains_key("device") || obj.contains_key("when") || obj.contains_key("event");
@@ -107,8 +129,11 @@ pub fn normalize(item: &Value) -> Result<Vec<NewObservation>, String> {
         .ok_or("field device_id must be a non-empty string")?
         .to_string();
 
+    // A Notecard that has not set its clock yet sends no `when`, or 0.
+    let unset = |v: &&Value| v.as_f64() != Some(0.0);
     let ts_v = field(body, &["ts", "time", "timestamp", "when"])
-        .or_else(|| env.and_then(|e| field(e, &["when"])))
+        .filter(unset)
+        .or_else(|| env.and_then(|e| field(e, &["when"]).filter(unset).or_else(|| field(e, &["received"]))))
         .ok_or("missing required field: timestamp")?;
     let ts = parse_time(ts_v)?;
 
@@ -116,17 +141,28 @@ pub fn normalize(item: &Value) -> Result<Vec<NewObservation>, String> {
         let v = field(body, names).ok_or_else(|| format!("missing required field: {label}"))?;
         number(v, label)
     };
-    let lat = req(&["lat", "latitude"], "lat")?;
-    let lon = req(&["lon", "lng", "longitude"], "lon")?;
-    let depth = req(&["depth", "depth_m"], "depth")?;
+    let estimate = env.and_then(|e| Some((field(e, &["best_lat"])?, field(e, &["best_lon"])?)));
+    let own_position = field(body, &["lat", "latitude"]).is_some() || field(body, &["lon", "lng", "longitude"]).is_some();
+    let (lat, lon, position_estimated) = match estimate {
+        Some((la, lo)) if !own_position => (number(la, "best_lat")?, number(lo, "best_lon")?, true),
+        _ => (req(&["lat", "latitude"], "lat")?, req(&["lon", "lng", "longitude"], "lon")?, false),
+    };
+    let depth_v = field(body, &["depth", "depth_m"]);
+    let depth = match depth_v {
+        Some(v) => number(v, "depth")?,
+        None => 0.0,
+    };
     let mean = req(&["mean", "value", "avg"], "mean")?;
-    let sensor_type = field(body, &["sensor_type", "type"])
+    let mut sensor_type = field(body, &["sensor_type", "type"])
         .ok_or("missing required field: sensor_type")?
         .as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or("field sensor_type must be a non-empty string")?
         .to_lowercase();
+    if sensor_type == "water_turbidity" {
+        sensor_type = "turbidity".into();
+    }
 
     if !(-90.0..=90.0).contains(&lat) {
         return Err("field lat must be between -90 and 90".into());
@@ -157,6 +193,17 @@ pub fn normalize(item: &Value) -> Result<Vec<NewObservation>, String> {
         None => None,
     };
     let extra = calibrated(body)?;
+    let meta = ObsMeta {
+        depth_unknown: depth_v.is_none(),
+        position_estimated,
+        make: text(body.get("make")),
+        model: text(body.get("model")),
+        good: range(body, "good")?,
+        marginal: range(body, "marginal")?,
+        name: text(field(body, &["sensor_name", "sn"]).or_else(|| env.and_then(|e| field(e, &["sn"])))),
+        voltage: body.get("voltage").and_then(Value::as_f64),
+        elev_m: body.get("elev_m").and_then(Value::as_f64),
+    };
 
     let base = NewObservation {
         device_id,
@@ -170,10 +217,17 @@ pub fn normalize(item: &Value) -> Result<Vec<NewObservation>, String> {
         n,
         bottom_depth,
         raw: item.to_string(),
+        meta,
     };
     let mut out = Vec::with_capacity(1 + extra.len());
     for (q, mean, stddev) in extra {
-        out.push(NewObservation { sensor_type: format!("{}_{q}", base.sensor_type), mean, stddev, ..base.clone() });
+        // Each calibrated value has its own limits, such as `ntu_good`.
+        let meta = ObsMeta {
+            good: range(body, &format!("{q}_good"))?,
+            marginal: range(body, &format!("{q}_marginal"))?,
+            ..base.meta.clone()
+        };
+        out.push(NewObservation { sensor_type: format!("{}_{q}", base.sensor_type), mean, stddev, meta, ..base.clone() });
     }
     out.insert(0, base);
     Ok(out)
@@ -353,7 +407,6 @@ mod tests {
         let cases: Vec<(&str, Box<dyn Fn(&mut Value)>, &str)> = vec![
             ("lat missing", Box::new(|v| { v.as_object_mut().unwrap().remove("lat"); }), "lat"),
             ("lon missing", Box::new(|v| { v.as_object_mut().unwrap().remove("lon"); }), "lon"),
-            ("depth missing", Box::new(|v| { v.as_object_mut().unwrap().remove("depth"); }), "depth"),
             ("type missing", Box::new(|v| { v.as_object_mut().unwrap().remove("sensor_type"); }), "sensor_type"),
             ("mean missing", Box::new(|v| { v.as_object_mut().unwrap().remove("mean"); }), "mean"),
             ("time missing", Box::new(|v| { v.as_object_mut().unwrap().remove("timestamp"); }), "timestamp"),
@@ -374,6 +427,64 @@ mod tests {
             assert!(err.contains(field), "{name}: {err}");
         }
         assert!(normalize(&json!([1])).is_err());
+    }
+
+    /// What the board sends with a real GPS before it has a fix, as Notehub forwards it.
+    fn device_note() -> Value {
+        json!({"event":"e-3","device":"dev:8649","sn":"Bridge buoy","when":1704289510,"file":"sensor_stats.qo",
+            "best_lat":41.3,"best_lon":-123.5,
+            "body":{"sensor_type":"water_turbidity","make":"Seeed Studio","model":"101020752","batch":1,"n":10,
+                    "mean":33528.0,"std":12.0,"ntu_mean":7.5,"ntu_std":0.5,"ntu_cal":"file",
+                    "ntu_good":[0,10],"ntu_marginal":[0.0,50.0],"voltage":4.98}})
+    }
+
+    #[test]
+    fn device_message_without_depth_or_gps_is_accepted() {
+        let all = normalize(&device_note()).unwrap();
+        let (raw, ntu) = (&all[0], &all[1]);
+        assert_eq!((raw.sensor_type.as_str(), ntu.sensor_type.as_str()), ("turbidity", "turbidity_ntu"));
+        assert_eq!((ntu.lat, ntu.lon, ntu.depth), (41.3, -123.5, 0.0));
+        assert!(ntu.meta.depth_unknown && ntu.meta.position_estimated);
+        assert_eq!((ntu.meta.good, ntu.meta.marginal), (Some([0.0, 10.0]), Some([0.0, 50.0])));
+        assert_eq!((raw.meta.good, raw.meta.marginal), (None, None), "NTU limits do not rate raw counts");
+        assert_eq!(ntu.meta.name.as_deref(), Some("Bridge buoy"));
+        assert_eq!(ntu.meta.voltage, Some(4.98));
+        assert_eq!(ntu.meta.model.as_deref(), Some("101020752"));
+    }
+
+    #[test]
+    fn unset_notecard_clock_uses_the_received_time() {
+        let mut ev = device_note();
+        ev["when"] = json!(0);
+        ev["received"] = json!(1704289999.25);
+        assert_eq!(normalize(&ev).unwrap()[0].ts, 1704289999);
+    }
+
+    #[test]
+    fn bad_limits_and_half_a_position_are_rejected() {
+        let mut ev = device_note();
+        ev["body"]["ntu_good"] = json!([10, 0]);
+        assert!(normalize(&ev).unwrap_err().contains("ntu_good"));
+        let mut ev = device_note();
+        ev["body"]["lat"] = json!(1.0);
+        assert!(normalize(&ev).unwrap_err().contains("lon"));
+    }
+
+    #[tokio::test]
+    async fn sensors_report_device_facts_and_keep_the_name() {
+        let (_dir, st) = test_state("secret");
+        let app = router(st.clone());
+        post(&app, Some("secret"), &device_note().to_string()).await;
+        let mut later = device_note();
+        later["when"] = json!(1704289810);
+        later.as_object_mut().unwrap().remove("sn");
+        later["body"].as_object_mut().unwrap().remove("voltage");
+        post(&app, Some("secret"), &later.to_string()).await;
+        let sensors = st.db.list_sensors(Some("turbidity_ntu"), None).unwrap();
+        let s = &sensors[0];
+        assert_eq!((s.name.as_deref(), s.voltage, s.last_seen), (Some("Bridge buoy"), Some(4.98), 1704289810));
+        assert_eq!(s.good, Some([0.0, 10.0]));
+        assert!(s.depth_unknown && s.position_estimated);
     }
 
     #[test]

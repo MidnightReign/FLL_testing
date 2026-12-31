@@ -18,27 +18,36 @@ Reads (the map and API) stay on the tailnet.
 - **Route type**: General HTTP/HTTPS Request/Response
 - **URL**: `https://<your-public-host>/api/v1/ingest`
 - **HTTP headers**: `X-Ingest-Token: <your secret>`, `Content-Type: application/json`
-- **Notefile**: the file your firmware writes readings to (e.g. `water.qo`)
-- **Transform**: *None* sends the native event envelope (also accepted). To send the flat form instead,
+- **Notefile**: the file your firmware writes readings to (the water sensor writes `sensor_stats.qo`)
+- **Transform**: **None** (recommended for the water sensor). It sends the native event envelope, which
+  carries the Notecard's ID, name, time and position estimate. To send the flat form instead,
   use a JSONata transform such as:
 
 ```jsonata
 {
   "device_id": device,
   "timestamp": when,
+  "sn": sn,
   "lat": body.lat,
   "lon": body.lon,
-  "depth": body.depth,
-  "sensor_type": body.type,
+  "depth": body.depth_m,
+  "elev_m": body.elev_m,
+  "sensor_type": body.sensor_type,
+  "make": body.make,
+  "model": body.model,
   "mean": body.mean,
   "std": body.std,
   "n": body.n,
+  "voltage": body.voltage,
   "ntu_mean": body.ntu_mean,
-  "ntu_std": body.ntu_std
+  "ntu_std": body.ntu_std,
+  "ntu_good": body.ntu_good,
+  "ntu_marginal": body.ntu_marginal
 }
 ```
 
-(Keep the `ntu_*` lines for the turbidity sensor; they are ignored when absent.)
+(Keep the `ntu_*` lines for the turbidity sensor; they are ignored when absent. A flat reading has no
+Notehub position estimate to fall back on, so it needs `lat` and `lon`.)
 
 ## Accepted fields
 
@@ -46,16 +55,24 @@ Reads (the map and API) stay on the tailnet.
 |---|---|---|---|
 | `device_id` | yes | `device` | Text. With a native envelope, the envelope `device` is used when the body has none. |
 | `timestamp` | yes | `ts`, `time`, `when` | Unix seconds, unix milliseconds, or RFC 3339 text. A body time beats the envelope `when`. |
-| `lat` | yes | `latitude` | -90 to 90 |
-| `lon` | yes | `lng`, `longitude` | -180 to 180 |
-| `depth` | yes | `depth_m` | Metres below the surface, 0 or more |
-| `sensor_type` | yes | `type` | Text, stored lower-case (e.g. `temperature`, `turbidity`) |
+| `lat` | yes* | `latitude` | -90 to 90. *If both `lat` and `lon` are absent, the envelope's `best_lat`/`best_lon` estimate is used |
+| `lon` | yes* | `lng`, `longitude` | -180 to 180 |
+| `depth` | no | `depth_m` | Metres below the surface, 0 or more. Absent: stored as 0 and shown as "not reported" |
+| `sensor_type` | yes | `type` | Text, stored lower-case (e.g. `temperature`, `turbidity`). `water_turbidity` is stored as `turbidity` |
 | `mean` | yes | `value`, `avg` | Number |
 | `std` | no | `stddev`, `std_dev`, `sd` | 0 or more |
 | `n` | no | `count`, `samples` | Whole number, 1 or more; used to combine statistics |
 | `bottom_depth` | no | `bottom` | Metres; improves the bottom profile in the cross-section |
 | `<q>_mean` | no | | A calibrated value next to the raw `mean`, e.g. `ntu_mean` |
 | `<q>_std` | no | | Its standard deviation, 0 or more, e.g. `ntu_std` |
+| `good`, `marginal` | no | | Rating ranges `[lowest, highest]` for `mean` |
+| `<q>_good`, `<q>_marginal` | no | | Rating ranges for `<q>_mean`, e.g. `ntu_good` |
+| `make`, `model` | no | | Text, shown in the sensor package view |
+| `sn` | no | `sensor_name` | Friendly name for the Notecard (also read from the envelope) |
+| `voltage` | no | | Supply voltage, shown in the sensor package view |
+| `elev_m` | no | | Height above sea level, shown in the sensor package view |
+
+A missing or zero `when` (a Notecard that has not set its clock) falls back to the envelope `received`.
 
 ### Several values per reading
 

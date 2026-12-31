@@ -6,6 +6,8 @@ import { colorFor, rgbFor, formatValue, formatTime } from './catalog.js';
 import {
   latestPerKey, toScene, uncertaintyOpacity, estimateBottom, idwGrid, niceTicks, defaultExaggeration, mergeBottom,
 } from './sectionmath.js';
+import { gapFor } from './gaps.js';
+import { rate, RATINGS } from './rating.js';
 import { $, h, renderLegend, cssVar } from './ui.js';
 
 const FLOOR_COLOR = 0x8d6e4b; // sensor-based estimate
@@ -104,9 +106,20 @@ export function createSectionView(ctx) {
       renderLegend($('legend-section'), ctx.scaleFor([]), [], ctx.openColors);
       return;
     }
-    const asOf = state.asOf ?? Infinity;
-    const pts = latestPerKey(data.observations, asOf, (p) => `${p.device_id}|${p.depth}`);
-    if (!pts.length) {
+    const asOf = state.asOf ?? Date.now() / 1000;
+    const latest = latestPerKey(data.observations, asOf, (p) => `${p.device_id}|${p.depth}`);
+    // only readings recent enough count; a silent sensor is drawn once, as "no reading"
+    const times = new Map();
+    for (const o of data.observations) times.set(o.device_id, [...(times.get(o.device_id) || []), o.ts]);
+    const gap = new Map([...times].map(([d, ts]) => [d, gapFor(ts)]));
+    const pts = latest.filter((p) => asOf - p.ts <= gap.get(p.device_id));
+    const current = new Set(pts.map((p) => p.device_id));
+    const silent = new Map();
+    for (const p of latest) {
+      if (!current.has(p.device_id) && !(silent.get(p.device_id)?.ts >= p.ts)) silent.set(p.device_id, p);
+    }
+    const missing = [...silent.values()];
+    if (!latest.length) {
       model = null; clearContent(); clear2D();
       showMessage('There are no readings this early. Move the time slider forward.');
       return;
@@ -116,9 +129,10 @@ export function createSectionView(ctx) {
     state.scale = scale;
     const upTo = data.observations.filter((p) => p.ts <= asOf);
     const bottom = mergeBottom(bathy?.samples, estimateBottom(upTo, data.length_m), data.length_m, pts);
-    const maxDepth = Math.max(1, ...pts.map((p) => p.depth), ...bottom.samples.map((s) => s.depth));
-    model = { pts, scale, bottom, maxDepth, L: data.length_m, buffer: data.buffer_m };
+    const maxDepth = Math.max(1, ...pts.map((p) => p.depth), ...missing.map((p) => p.depth), ...bottom.samples.map((s) => s.depth));
+    model = { pts, missing, scale, bottom, maxDepth, L: data.length_m, buffer: data.buffer_m };
     renderLegend($('legend-section'), scale, [
+      missing.length ? h('span', {}, h('span', { class: 'swatch hollow' }), `Gray outline = no reading at this time (${missing.length})`) : '',
       'Fainter dots = more variable readings.',
       bottom.coverage !== 'full'
         ? h('span', {}, h('span', { class: 'swatch', style: 'background:#8d6e4b' }), 'Floor estimated from the deepest sensors; faded or dashed where sensors are far apart.')
@@ -239,14 +253,16 @@ export function createSectionView(ctx) {
 
   function labelSprite(text, size, color) {
     const c = document.createElement('canvas');
-    c.width = 256; c.height = 64;
     const g = c.getContext('2d');
-    g.font = '600 34px system-ui, sans-serif';
+    const font = '600 34px system-ui, sans-serif';
+    g.font = font;
+    c.width = Math.max(256, Math.ceil(g.measureText(text).width) + 16); c.height = 64; // resizing resets the font
+    g.font = font;
     g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillStyle = color;
-    g.fillText(text, 128, 34);
+    g.fillText(text, c.width / 2, 34);
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthTest: false }));
-    sp.scale.set(size * 4, size, 1);
+    sp.scale.set((size * c.width) / 64, size, 1);
     sp.renderOrder = 10;
     return sp;
   }
@@ -266,7 +282,7 @@ export function createSectionView(ctx) {
     $('s-2d').hidden = true;
     notice(floorNotice);
     clearContent();
-    const { pts, scale, bottom, maxDepth, L, buffer } = model;
+    const { pts, missing, scale, bottom, maxDepth, L, buffer } = model;
     const ex = exag();
     const H = maxDepth * ex;
     const W = 2 * buffer;
@@ -372,7 +388,7 @@ export function createSectionView(ctx) {
     gl.pickables = [];
     for (const p of pts) {
       const m = new THREE.Mesh(gl.sphereGeo, new THREE.MeshBasicMaterial({
-        color: new THREE.Color(colorFor(p.mean, scale)), transparent: true, opacity: uncertaintyOpacity(p.stddev, range),
+        color: new THREE.Color(colorFor(p.mean, scale, ctx.limitsFor(p.device_id))), transparent: true, opacity: uncertaintyOpacity(p.stddev, range),
       }));
       const q = toScene(p, ex);
       m.position.set(q.x, q.y, q.z);
@@ -383,6 +399,15 @@ export function createSectionView(ctx) {
       gl.pickables.push(m);
     }
     gl.renderer.domElement.dataset.points = String(gl.pickables.length); // handy for automated checks
+    for (const p of missing) {
+      const m = new THREE.Mesh(gl.sphereGeo, new THREE.MeshBasicMaterial({ color: 0x8a9099, wireframe: true }));
+      const q = toScene(p, ex);
+      m.position.set(q.x, q.y, q.z);
+      m.scale.setScalar(r);
+      m.userData = { p: { ...p, missing: true }, base: r };
+      G.add(m);
+      gl.pickables.push(m);
+    }
     if (needsFrame) { frame(L, H, buffer, span); needsFrame = false; }
     requestRender();
   }
@@ -393,7 +418,8 @@ export function createSectionView(ctx) {
     gl.camera.near = span / 1000;
     gl.camera.far = span * 60;
     gl.camera.updateProjectionMatrix();
-    gl.camera.position.set(cx - L * 0.12, cy + span * 0.28, buffer + span * 1.25);
+    const fit = Math.min(2.2, Math.max(0.5, 1.6 / gl.camera.aspect)); // closer on wide screens, back on tall ones
+    gl.camera.position.set(cx - L * 0.12 * fit, cy + span * 0.28 * fit, buffer + span * 1.25 * fit);
     gl.controls.target.set(cx, cy, 0);
     gl.controls.update();
     requestRender();
@@ -401,11 +427,14 @@ export function createSectionView(ctx) {
 
   // ---------- picking / tooltip ----------
   function describe(p) {
+    const rating = rate(p.mean, ctx.limitsFor(p.device_id));
     return [
-      h('div', {}, h('strong', {}, p.device_id)),
-      h('div', {}, `Depth ${formatValue(p.depth, null)} m`),
-      h('div', {}, `Average ${formatValue(p.mean, model.scale)}${p.stddev != null ? ` ± ${formatValue(p.stddev, null)}` : ''}`),
-      h('div', {}, formatTime(p.ts)),
+      h('div', {}, h('strong', {}, ctx.nameOf(p.device_id))),
+      h('div', {}, p.depth_unknown ? 'Depth not reported' : `Depth ${formatValue(p.depth, null)} m`),
+      h('div', {}, p.missing
+        ? 'No reading at this time'
+        : `Average ${formatValue(p.mean, model.scale)}${p.stddev != null ? ` ± ${formatValue(p.stddev, null)}` : ''}${rating === null ? '' : ` ${RATINGS[rating].label}`}`),
+      h('div', {}, p.missing ? `Last reading ${formatTime(p.ts)}` : formatTime(p.ts)),
     ];
   }
 
@@ -461,7 +490,7 @@ export function createSectionView(ctx) {
     const g = c.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, hgt);
-    const { pts, scale, bottom, maxDepth, L } = model;
+    const { pts, missing, scale, bottom, maxDepth, L } = model;
     const m = { l: 56, r: 16, t: 20, b: 44 };
     const X = (x) => m.l + (x / L) * (w - m.l - m.r);
     const Y = (d) => m.t + (d / maxDepth) * (hgt - m.t - m.b);
@@ -488,12 +517,18 @@ export function createSectionView(ctx) {
     const range = scale.max - scale.min;
     screenPts = [];
     for (const p of pts) {
-      const [r1, g1, b1] = rgbFor(p.mean, scale);
+      const [r1, g1, b1] = rgbFor(p.mean, scale, ctx.limitsFor(p.device_id));
       g.fillStyle = `rgba(${r1},${g1},${b1},${uncertaintyOpacity(p.stddev, range)})`;
       g.strokeStyle = text; g.lineWidth = 0.5;
       g.beginPath(); g.arc(X(p.along_m), Y(p.depth), 7, 0, Math.PI * 2); g.fill(); g.stroke();
       screenPts.push({ x: X(p.along_m), y: Y(p.depth), p });
     }
+    g.setLineDash([3, 3]); g.strokeStyle = muted; g.lineWidth = 2;
+    for (const p of missing) {
+      g.beginPath(); g.arc(X(p.along_m), Y(p.depth), 7, 0, Math.PI * 2); g.stroke();
+      screenPts.push({ x: X(p.along_m), y: Y(p.depth), p: { ...p, missing: true } });
+    }
+    g.setLineDash([]);
   }
 
   function pick2D(e) {
