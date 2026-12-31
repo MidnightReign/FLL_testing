@@ -4,6 +4,9 @@
 # Notehub product UID, from your Notehub project (required).
 NOTEHUB_PRODUCT_UID = "com.example.yourname:your-product"
 
+# A friendly name for this sensor box, shown on the website. Optional.
+# SENSOR_NAME = "Bridge buoy"
+
 # Seconds between measurements. Default 30. Blinking takes about 10 of them.
 POLL_INTERVAL_S = 30
 

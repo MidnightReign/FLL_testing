@@ -90,5 +90,20 @@ class SummaryTests(unittest.TestCase):
         self.assertNotIn("lat", calc.summarize(fake_sensor(), [{}], 1))
 
 
+class LimitTests(unittest.TestCase):
+    def test_limits_are_named_after_the_unit_they_rate(self):
+        sensor = fake_sensor()
+        sensor.update({"good": (0, 10), "marginal": (0, 50), "unit": "ntu",
+                       "convert": lambda raw: raw})
+        message = calc.summarize(sensor, [{}], 1)
+        self.assertEqual((message["ntu_good"], message["ntu_marginal"]), ([0, 10], [0, 50]))
+
+    def test_limits_without_a_unit(self):
+        sensor = fake_sensor()
+        sensor.pop("convert", None)
+        sensor.update({"good": (1, 2), "marginal": (0, 3)})
+        self.assertEqual(calc.summarize(sensor, [{}], 1)["good"], [1, 2])
+
+
 if __name__ == "__main__":
     unittest.main()

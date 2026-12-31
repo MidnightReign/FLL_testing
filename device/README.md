@@ -53,6 +53,7 @@ These go in `settings.toml` on the board.
 | Setting | What it does | If left out |
 |---|---|---|
 | `NOTEHUB_PRODUCT_UID` | Which Notehub project gets the data | required |
+| `SENSOR_NAME` | A friendly name for this box, shown on the website | its Notecard ID |
 | `WIFI_SSID`, `WIFI_PASSWORD` | Your WiFi | the Notecard uses the one it saved |
 | `POLL_INTERVAL_S` | Seconds between measurements | 30 |
 | `SAMPLES_PER_BATCH` | Measurements in each summary (at least 2) | 10 |
@@ -89,8 +90,12 @@ default settings that is every 5 minutes.
 | `mean`, `std` | Average and spread of the raw readings |
 | `ntu_mean`, `ntu_std`, `ntu_cal` | The same in NTU |
 | `lat`, `lon`, `elev_m`, `depth_m` | Average position and depth |
+| `ntu_good`, `ntu_marginal` | The rating ranges, as `[lowest, highest]` (just `good`, `marginal` for a sensor with no unit) |
+| `voltage` | Supply voltage the Notecard sees |
 
-The GOOD / MARGINAL / BAD rating is not sent.
+The GOOD / MARGINAL / BAD rating itself is not sent. The website works it out
+from the average and these ranges. The name is sent separately, as the
+Notecard's serial number, and the Notecard remembers it until it is changed.
 
 ## Out of range
 
