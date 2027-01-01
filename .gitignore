@@ -1,0 +1,9 @@
+# Files with login details or private addresses: never commit
+deploy.config.psd1
+settings.toml
+*.env
+*.pem
+*.key
+
+# holds a personal OneDrive link
+/BioGlow Mission Points Tracker.xlsx
