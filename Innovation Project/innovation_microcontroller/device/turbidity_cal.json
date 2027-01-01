@@ -1,0 +1,10 @@
+{
+  "note": "PROVISIONAL default for Seeed 101020752 at 3.3 V - replace with a bench calibration. Points are [volts, NTU].",
+  "points": [
+    [1.65, 3000.0],
+    [1.98, 2790.0],
+    [2.31, 2020.0],
+    [2.64, 690.0],
+    [2.77, 0.0]
+  ]
+}
