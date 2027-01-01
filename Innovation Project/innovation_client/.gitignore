@@ -1,0 +1,8 @@
+/target
+*.db
+*.db-shm
+*.db-wal
+/deploy/out
+# real server settings: never commit
+/deploy/deploy.config.psd1
+*.log
