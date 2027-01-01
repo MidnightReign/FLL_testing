@@ -4,6 +4,3 @@ settings.toml
 *.env
 *.pem
 *.key
-
-# holds a personal OneDrive link
-/BioGlow Mission Points Tracker.xlsx
